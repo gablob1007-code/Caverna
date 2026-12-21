@@ -1,6 +1,6 @@
 'use strict';
 const KEY='caverna-v1';
-const VERSION=9; // credit cards and immediate recurrence closure
+const VERSION=10; // separate credit cards
 const STATS=[['strength','Força'],['endurance','Resistência'],['agility','Agilidade'],['dexterity','Destreza'],['intellect','Intelecto'],['discipline','Disciplina']];
 const SECTIONS=[
  ['finance','Finanças','R$','Entradas, gastos e investimentos'],
@@ -16,7 +16,7 @@ const SECTIONS=[
  ['routine','Rotina','▦','Calendário e planejamento']
 ];
 const CHECKABLE=new Set(['tasks','goals','books','media','study','projects','habits']);
-const LISTS=['tasks','notes','goals','finance','books','media','habits','study','projects','health','food','progress','xpLog','hobbies','investments','investmentMoves','accounts','transfers','wealthHistory','routinePlans','cardPayments'];
+const LISTS=['tasks','notes','goals','finance','books','media','habits','study','projects','health','food','progress','xpLog','hobbies','investments','investmentMoves','accounts','transfers','wealthHistory','routinePlans','cardPayments','creditCards'];
 const main=document.getElementById('main');
 const escapeHTML=(s='')=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=(x)=>Number.isFinite(Number(x))?Number(x):0;
@@ -131,6 +131,13 @@ function normalize(saved={}){
  d.hobbies=d.hobbies.map(h=>({...h,tags:Array.isArray(h.tags)?h.tags.filter(k=>STATS.some(([s])=>s===k)):[],activities:Array.isArray(h.activities)?h.activities.filter(a=>a&&typeof a==='object').map(a=>({...a,id:String(a.id||uid())})):[]}));
  // Old records have no account attribution. Preserve them as history, not cash movements.
  d.finance=d.finance.map(x=>({...x,accountId:x.accountId||'',category:x.category||'Outros'}));
+ // Earlier versions pooled all card records. Keep their ledger together without changing any amount or cash movement.
+ const oldPurchases=d.finance.filter(x=>x.type==='out'&&x.category==='Cartão de crédito');
+ if([...oldPurchases,...d.cardPayments].some(x=>!d.creditCards.some(c=>c.id===x.cardId))){
+  const previous={id:uid(),title:'Cartão anterior (identificar)'};
+  d.creditCards.push(previous);
+  for(const x of [...oldPurchases,...d.cardPayments])if(!d.creditCards.some(c=>c.id===x.cardId))x.cardId=previous.id;
+ }
  d.investmentMoves=d.investmentMoves.map(x=>({...x,accountId:x.accountId||'',destination:x.destination||(x.accountId?'account':'historical')}));
  d.routinePlans=d.routinePlans.map(p=>{
    const record={...p,tags:validTags(p.tags).slice(0,2)};
@@ -221,6 +228,14 @@ function cardTotals(finance=data.finance,payments=data.cardPayments){
  const purchases=totalMoney(finance.filter(isCard)),paid=totalMoney(payments);
  return {purchases,paid,due:(cents(purchases)-cents(paid))/100};
 }
+const cardName=id=>data.creditCards.find(x=>x.id===id)?.title||'Cartão sem identificação';
+const cardField=(val='',label='Cartão / banco emissor',disabled=false)=>`<label for="cardId">${label}</label><select id="cardId" name="cardId" required ${disabled?'disabled':''}><option value="" ${!val?'selected':''}>Selecione um cartão</option>${data.creditCards.map(c=>`<option value="${safeId(c.id)}" ${val===c.id?'selected':''}>${escapeHTML(c.title)}</option>`).join('')}</select>`;
+function totalsForCard(id,finance=data.finance,payments=data.cardPayments){
+ return cardTotals(finance.filter(x=>x.cardId===id),payments.filter(x=>x.cardId===id));
+}
+function validCardLedger(finance,payments){
+ return data.creditCards.every(c=>totalsForCard(c.id,finance,payments).due>=0);
+}
 const cashEffect=x=>x.destination==='account'?(x.kind==='buy'?-cents(x.amount):cents(x.amount)):0;
 function balance(a){
  let v=cents(a.opening);
@@ -254,7 +269,7 @@ function finance(){
  ${old?'<div class="panel"><strong>Seus registros anteriores foram mantidos.</strong><p class="note">Eles não alteram as contas automaticamente. Cadastre os saldos que possui hoje e confira o valor das aplicações. Vincule um registro antigo a uma conta apenas se não estiver incluído no saldo inicial.</p></div>':''}
  <button class="tile wide" data-open="accounts"><div class="row between"><div><strong>Minhas contas</strong><small>${data.accounts.length} cadastradas · bancos e dinheiro</small></div><span class="fin-arrow">→</span></div></button>
  <div class="grid fin-nav" style="margin-top:10px"><button class="tile fin-tile" data-open="finance-in"><span class="glyph">↗</span><strong>Entradas</strong><span class="fin-total fin-positive">${money(s.incoming)}</span><small>Histórico</small></button><button class="tile fin-tile" data-open="finance-out"><span class="glyph">↘</span><strong>Gastos</strong><span class="fin-total fin-negative">${money(s.outgoing)}</span><small>Histórico</small></button>
- ${summaryTile('Cartão de crédito','cards','Faturas e pagamentos')}${summaryTile('Transferências','transfers','Entre minhas contas')}${summaryTile('Resumo mensal','finance-month','Entradas, gastos e categorias')}</div>
+ ${summaryTile('Cartão de crédito','cards',data.creditCards.length+' cartão(ões) · faturas e pagamentos')}${summaryTile('Transferências','transfers','Entre minhas contas')}${summaryTile('Resumo mensal','finance-month','Entradas, gastos e categorias')}</div>
  <button class="tile fin-invest-tile wide" data-open="investments"><div class="row"><span class="glyph">◇</span><div class="grow"><strong>Investimentos</strong><small>${data.investments.length} ativos cadastrados</small></div><span class="fin-arrow">→</span></div><div class="fin-summary">${finValue('Valor registrado',s.invested)}${finValue('Rendimentos registrados',s.income,'fin-positive')}</div></button>
  ${summaryTile('Evolução patrimonial','wealth','Histórico de saldos próprios registrados')}`;
 }
@@ -264,18 +279,26 @@ function accounts(){
 function accountForm(a){
  return back()+heading(a?'Editar conta':'Cadastrar conta')+`<form class="panel" data-form="account" data-id="${safeId(a?.id)}"><label for="title">Nome da conta</label><input id="title" name="title" required maxlength="80" placeholder="Nubank, Mercado Pago, dinheiro..." value="${escapeHTML(a?.title||'')}">${valueField('opening','Saldo inicial disponível (R$)',a?.opening)}<p class="note">Ao cadastrar, informe o dinheiro disponível hoje. Depois os lançamentos vinculados alteram o saldo. Editar o saldo inicial não apaga esses lançamentos.</p>${valueField('thirdParty','Valor reservado de terceiros (R$)',a?.thirdParty)}<p class="note">Informe somente o principal de terceiros que permanece nesta conta. Atualize esse valor se o principal for movimentado. Não o repita nos investimentos.</p><div class="actions"><button class="primary">Salvar conta</button></div></form>`;
 }
+function cardForm(c){
+ return back()+heading(c?'Editar cartão':'Cadastrar cartão')+`<form class="panel" data-form="credit-card" data-id="${safeId(c?.id)}"><label for="title">Banco ou nome do cartão</label><input id="title" name="title" required maxlength="80" placeholder="Nubank, Mercado Pago..." value="${escapeHTML(c?.title||'')}"><p class="note">Você pode cadastrar mais de um cartão, mesmo de bancos onde não guarda dinheiro. Não precisamos de número, senha ou limite do cartão.</p><div class="actions"><button class="primary">Salvar cartão</button></div></form>`;
+}
 function cardPage(record){
  const s=cardTotals(),arr=data.cardPayments;
- const rows=arr.map(x=>`<div class="history"><div class="row between"><div class="grow"><strong>Pagamento de cartão</strong><p class="note">${escapeHTML(dateLabel(x.date))} · ${escapeHTML(accountName(x.accountId))}</p>${x.body?`<p class="note hobby-note">${escapeHTML(x.body)}</p>`:''}</div><strong>${money(x.amount)}</strong></div><div class="actions">${editBtn('edit-card-payment',x.id)}${removeBtn('cardPayments',x.id)}</div></div>`).join('');
- return back()+heading(record?'Editar pagamento':'Cartão de crédito')+`<div class="panel fin-balance"><small>Total dos cartões a pagar</small><div class="stat fin-negative">${s.due>0?'−'+money(s.due):money(0)}</div><div class="fin-summary">${finValue('Compras registradas',s.purchases)}${finValue('Pagamentos registrados',s.paid)}</div><p class="note">Todos os cartões ficam somados neste controle manual. As compras entram em Gastos; o dinheiro sai da conta somente quando você registra o pagamento.</p></div>`+
- (data.accounts.length&&(s.due>0||record)?`<form class="panel" data-form="card-payment" data-id="${safeId(record?.id)}"><h3>${record?'Editar pagamento':'Registrar pagamento da fatura'}</h3>${accountField('accountId','Conta usada para pagar',record?.accountId)}${amountField('Valor pago (R$)').replace('placeholder="0,00"',`value="${record?num(record.amount):''}" placeholder="0,00"`)}${dateField().replace(localDate(),escapeHTML(record?.date||localDate()))}${noteField().replace('</textarea>',escapeHTML(record?.body||'')+'</textarea>')}<p class="note">Não registre novamente o pagamento como gasto. O lançamento já desconta a conta e reduz o saldo a pagar.</p><div class="actions"><button class="primary" type="submit">Salvar pagamento</button></div></form>`:s.due>0?'<div class="panel"><p>Cadastre uma conta para registrar o pagamento da fatura.</p><button class="secondary" data-open="account-form">Cadastrar conta</button></div>':'<div class="panel"><p class="note">Nenhum valor pendente de pagamento.</p></div>')+
+ const rows=arr.map(x=>`<div class="history"><div class="row between"><div class="grow"><strong>${escapeHTML(cardName(x.cardId))}</strong><p class="note">${escapeHTML(dateLabel(x.date))} · Pago com ${escapeHTML(accountName(x.accountId))}</p>${x.body?`<p class="note hobby-note">${escapeHTML(x.body)}</p>`:''}</div><strong>${money(x.amount)}</strong></div><div class="actions">${editBtn('edit-card-payment',x.id)}${removeBtn('cardPayments',x.id)}</div></div>`).join('');
+ const cards=data.creditCards.map(c=>{
+  const due=totalsForCard(c.id).due;
+  return `<div class="history"><div class="row between"><div class="grow"><strong>${escapeHTML(c.title)}</strong><p class="note">A pagar</p><strong class="${due>0?'fin-negative':''}">${due>0?'−':''}${money(due)}</strong></div><div class="actions">${editBtn('card-form',c.id)}${removeBtn('creditCards',c.id)}</div></div></div>`;
+ }).join('');
+ return back()+heading(record?'Editar pagamento':'Cartão de crédito')+`<div class="panel fin-balance"><small>Total dos cartões a pagar</small><div class="stat fin-negative">${s.due>0?'−'+money(s.due):money(0)}</div><div class="fin-summary">${finValue('Compras registradas',s.purchases)}${finValue('Pagamentos registrados',s.paid)}</div><p class="note">O total reúne todos os cartões. O saldo da conta só muda no pagamento da fatura.</p></div>`+
+ (record?'':section('Meus cartões',String(data.creditCards.length))+`<div class="panel">${cards||'<p class="empty">Nenhum cartão cadastrado.</p>'}<div class="actions"><button class="secondary" data-open="card-form">+ Cadastrar cartão</button></div></div>`)+
+ (data.accounts.length&&(s.due>0||record)?`<form class="panel" data-form="card-payment" data-id="${safeId(record?.id)}"><h3>${record?'Editar pagamento':'Registrar pagamento da fatura'}</h3>${cardField(record?.cardId||'','Fatura de qual cartão?')}${accountField('accountId','Conta usada para pagar',record?.accountId)}<button class="secondary fin-inline-add" type="button" data-open="account-form">+ Cadastrar outra conta</button>${amountField('Valor pago (R$)').replace('placeholder="0,00"',`value="${record?num(record.amount):''}" placeholder="0,00"`)}${dateField().replace(localDate(),escapeHTML(record?.date||localDate()))}${noteField().replace('</textarea>',escapeHTML(record?.body||'')+'</textarea>')}<p class="note">O valor será descontado da conta escolhida e da dívida daquele cartão. Não registre o pagamento novamente como gasto.</p><div class="actions"><button class="primary" type="submit">Salvar pagamento</button></div></form>`:s.due>0?'<div class="panel"><p>Cadastre uma conta para registrar o pagamento da fatura.</p><button class="secondary" data-open="account-form">+ Cadastrar conta</button></div>':'<div class="panel"><p class="note">Nenhum valor pendente de pagamento.</p></div>')+
  (record?'':`<button class="secondary wide" data-open="finance-out">Registrar ou editar compras</button>`+section('Histórico de pagamentos',String(arr.length))+`<div class="panel">${rows||'<p class="empty">Nenhum pagamento registrado.</p>'}</div>`);
 }
 
 function financeList(type,record){
  const isIn=type==='in',title=isIn?'Entradas':'Gastos',arr=data.finance.filter(x=>x.type===type),card=!!record&&isCard(record);
- const list=arr.map(x=>`<div class="history"><div class="row between"><div class="grow"><strong>${escapeHTML(x.title)}</strong><div class="note">${escapeHTML(dateLabel(x.date))} · ${escapeHTML(x.category)} · ${escapeHTML(isCard(x)?'Fatura do cartão':accountName(x.accountId))}</div></div><strong class="${isIn?'fin-positive':'fin-negative'}">${isIn?'+':'−'}${money(x.amount)}</strong></div>${x.body?`<p class="note hobby-note">${escapeHTML(x.body)}</p>`:''}<div class="actions">${editBtn('edit-finance',x.id)}${removeBtn('finance',x.id)}</div></div>`).join('');
- return back()+heading(record?'Editar movimentação':title)+(!record?`<div class="panel"><small>Total histórico</small><div class="stat">${money(totalMoney(arr))}</div></div>`:'')+`${!data.accounts.length&&!record?'<div class="panel"><p>Cadastre uma conta para entradas e gastos pagos à vista. Compras no cartão podem ser registradas sem conta.</p><button class="secondary" data-open="account-form">Cadastrar conta</button></div>':''}<form class="panel" data-form="finance" data-type="${type}" data-id="${safeId(record?.id)}"><label for="title">Descrição</label><input id="title" name="title" required maxlength="140" placeholder="${isIn?'Salário':'Mercado'}" value="${escapeHTML(record?.title||'')}">${amountField().replace('placeholder="0,00"',`value="${record?num(record.amount):''}" placeholder="0,00"`)}<label for="category">Categoria</label><select id="category" name="category" data-fin-category>${options(ownCategories[type],record?.category||'Outros')}</select><div id="fin-account-field" ${card?'hidden':''}>${card?accountField('accountId','Conta','',true).replace('<select ','<select disabled '):accountField('accountId','Conta',record?.accountId,!!record)}</div><p id="fin-card-note" class="note" ${card?'':'hidden'}>Compra a crédito: soma ao valor dos cartões a pagar. O saldo de conta só será alterado no pagamento da fatura.</p>${dateField().replace(localDate(),escapeHTML(record?.date||localDate()))}${noteField().replace('</textarea>',escapeHTML(record?.body||'')+'</textarea>')}<div class="actions"><button class="primary" type="submit">${record?'Salvar edição':'Registrar'}</button></div></form>`+(record?'':section('Movimentações',String(arr.length))+`<div class="panel">${list||'<p class="empty">Nenhuma movimentação.</p>'}</div>`);
+ const list=arr.map(x=>`<div class="history"><div class="row between"><div class="grow"><strong>${escapeHTML(x.title)}</strong><div class="note">${escapeHTML(dateLabel(x.date))} · ${escapeHTML(x.category)} · ${escapeHTML(isCard(x)?cardName(x.cardId):accountName(x.accountId))}</div></div><strong class="${isIn?'fin-positive':'fin-negative'}">${isIn?'+':'−'}${money(x.amount)}</strong></div>${x.body?`<p class="note hobby-note">${escapeHTML(x.body)}</p>`:''}<div class="actions">${editBtn('edit-finance',x.id)}${removeBtn('finance',x.id)}</div></div>`).join('');
+ return back()+heading(record?'Editar movimentação':title)+(!record?`<div class="panel"><small>Total histórico</small><div class="stat">${money(totalMoney(arr))}</div></div>`:'')+`${!data.accounts.length&&!record?'<div class="panel"><p>Cadastre uma conta para entradas e gastos pagos à vista. Compras no cartão não exigem conta bancária.</p><button class="secondary" data-open="account-form">Cadastrar conta</button></div>':''}<form class="panel" data-form="finance" data-type="${type}" data-id="${safeId(record?.id)}"><label for="title">Descrição</label><input id="title" name="title" required maxlength="140" placeholder="${isIn?'Salário':'Mercado'}" value="${escapeHTML(record?.title||'')}">${amountField().replace('placeholder="0,00"',`value="${record?num(record.amount):''}" placeholder="0,00"`)}<label for="category">Categoria</label><select id="category" name="category" data-fin-category>${options(ownCategories[type],record?.category||'Outros')}</select><div id="fin-account-field" ${card?'hidden':''}>${card?accountField('accountId','Conta','',true).replace('<select ','<select disabled '):accountField('accountId','Conta',record?.accountId,!!record)}<button class="secondary fin-inline-add" type="button" data-open="account-form">+ Cadastrar outra conta</button></div>${isIn?'':`<div id="fin-card-field" ${card?'':'hidden'}>${cardField(record?.cardId||'','Cartão / banco da compra',!card)}<button class="secondary fin-inline-add" type="button" data-open="card-form">+ Cadastrar outro cartão</button></div>`}<p id="fin-card-note"  class="note" ${card?'':'hidden'}>Compra a crédito: soma ao valor dos cartões a pagar. O saldo de conta só será alterado no pagamento da fatura.</p>${dateField().replace(localDate(),escapeHTML(record?.date||localDate()))}${noteField().replace('</textarea>',escapeHTML(record?.body||'')+'</textarea>')}<div class="actions"><button class="primary" type="submit">${record?'Salvar edição':'Registrar'}</button></div></form>`+(record?'':section('Movimentações',String(arr.length))+`<div class="panel">${list||'<p class="empty">Nenhuma movimentação.</p>'}</div>`);
 }
 function transfers(record){
  return back()+heading(record?'Editar transferência':'Transferências')+`<p class="note">Transferir entre suas contas não é entrada nem gasto.</p><form class="panel" data-form="transfer" data-id="${safeId(record?.id)}">${accountField('from','Conta de origem',record?.from)}${accountField('to','Conta de destino',record?.to)}${amountField().replace('placeholder="0,00"',`value="${record?num(record.amount):''}"`)}${dateField().replace(localDate(),escapeHTML(record?.date||localDate()))}${noteField().replace('</textarea>',escapeHTML(record?.body||'')+'</textarea>')}<div class="actions"><button class="primary">Salvar transferência</button></div></form>`+(record?'':section('Histórico')+`<div class="panel">${data.transfers.map(x=>`<div class="history"><strong>${escapeHTML(accountName(x.from))} → ${escapeHTML(accountName(x.to))}</strong><p>${money(x.amount)} · ${escapeHTML(dateLabel(x.date))}</p><div class="actions">${editBtn('edit-transfer',x.id)}${removeBtn('transfers',x.id)}</div></div>`).join('')||'<p class="empty">Nenhuma transferência.</p>'}</div>`);
@@ -363,7 +386,7 @@ function hobbyDetail(h){
  return back()+heading(escapeHTML(h.title))+`<div class="panel">${safeImage(h.image)?`<img class="hobby-hero" src="${h.image}" alt="">`:''}<div class="row between"><strong>${escapeHTML(h.experience)}</strong><small>${escapeHTML(h.assessment)}</small></div><div class="tags">${h.tags.map(k=>`<span class="tag">${STATS.find(x=>x[0]===k)[1]}</span>`).join('')}</div>${h.body?`<h3>Por que me interessei?</h3><p class="hobby-note">${escapeHTML(h.body)}</p>`:''}${h.interests?`<h3 style="margin-top:14px">O que quero aprender</h3><p class="hobby-note">${escapeHTML(h.interests)}</p>`:''}<div class="actions"><button class="secondary" data-open="edit-hobby" data-id="${escapeHTML(h.id)}">Editar ficha</button><button class="danger" data-delete="hobbies" data-id="${escapeHTML(h.id)}">Excluir hobby</button></div></div>`+practicePanel(h)+suggestionPanel(h)+section('Atividades pendentes')+group(h.activities.filter(a=>!a.done),'Nenhuma atividade pendente.')+`<form class="panel" data-form="activity" data-id="${escapeHTML(h.id)}"><label for="title">Adicionar atividade</label><input id="title" name="title" maxlength="140" required placeholder="O próximo passo..."><div class="actions"><button class="primary">Adicionar</button></div></form>`+section('Concluídos')+group(h.activities.filter(a=>a.done),'Nenhuma atividade concluída.')+`<p class="note">Novas atividades de exploração rendem 10 XP e 0,1 ponto dividido entre os atributos do hobby. Práticas para os marcos são registradas como tarefas vinculadas. Recompensas antigas continuam no histórico.</p>`;
 }
 function settings(){
- return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.8.1</p>`;
+ return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.8.2</p>`;
 }
 function appearance(){
  let s=data.settings;return back()+heading('Editar aplicativo')+`<div class="panel"><h3>Tema</h3><div class="theme-option" style="margin-top:12px">${[['gold','Preto e dourado'],['violet','Roxo original']].map(([k,n])=>`<button class="tile" data-theme="${k}" aria-pressed="${s.theme===k}"><span class="theme-sample ${k}"></span><strong>${n}</strong></button>`).join('')}</div></div><form class="panel" data-form="settings"><h3>Preferências</h3><label for="name">Nome (opcional)</label><input id="name" name="name" maxlength="60" value="${escapeHTML(s.name)}" placeholder="Como quer ser chamado?"><label for="accent">Cor de destaque personalizada</label><div class="row"><input id="accent" name="accent" type="color" value="${/^#[0-9a-f]{6}$/i.test(s.accent||'')?s.accent:themes[s.theme]?.accent||themes.gold.accent}"><label class="toggle"><input type="checkbox" name="customAccent" ${s.accent?'checked':''}>Usar cor personalizada</label></div><label class="toggle"><input type="checkbox" name="splash" ${s.splash?'checked':''}>Mostrar abertura ao iniciar</label><div class="actions"><button class="primary">Salvar preferências</button></div></form>`;
@@ -507,7 +530,7 @@ function homeRoutine(){
 
 let routineDay=localDate();
 let route={page:'home',id:''};
-const known=new Set(['home','menu','tasks','edit-task','practice-task','scheduled-task','routine','routine-day','calendar','routine-week','routine-plans','new-routine','edit-routine','legacy-habits','notes','progress','edit-stats','settings','appearance','new-hobby','hobby','edit-hobby','finance-in','finance-out','cards','edit-card-payment','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
+const known=new Set(['home','menu','tasks','edit-task','practice-task','scheduled-task','routine','routine-day','calendar','routine-week','routine-plans','new-routine','edit-routine','legacy-habits','notes','progress','edit-stats','settings','appearance','new-hobby','hobby','edit-hobby','finance-in','finance-out','cards','edit-card-payment','card-form','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
 function validRoute(r){return r&&known.has(r.page)?{page:r.page,id:String(r.id||'')}:{page:'home',id:''};}
 function render(){
  const {page,id}=route;
@@ -523,7 +546,7 @@ function render(){
   case'new-routine':output=planForm(null,id);break;
   case'edit-routine':{const p=data.routinePlans.find(x=>x.id===id);output=p?planForm(p):plansPage();break;}
   case'scheduled-task':output=back()+heading('Nova tarefa programada')+taskForm(null,null,isRoutineDate(id)?id:localDate());break;
-  case'notes':output=notes();break;case'finance':output=finance();break;case'finance-in':output=financeList('in');break;case'finance-out':output=financeList('out');break;case'cards':output=cardPage();break;case'edit-card-payment':{const r=data.cardPayments.find(x=>x.id===id);output=cardPage(r);break;}
+  case'notes':output=notes();break;case'finance':output=finance();break;case'finance-in':output=financeList('in');break;case'finance-out':output=financeList('out');break;case'cards':output=cardPage();break;case'card-form':output=cardForm(data.creditCards.find(x=>x.id===id));break;case'edit-card-payment':{const r=data.cardPayments.find(x=>x.id===id);output=cardPage(r);break;}
   case'accounts':output=accounts();break;case'account-form':output=accountForm(data.accounts.find(x=>x.id===id));break;
   case'transfers':output=transfers();break;case'edit-transfer':output=transfers(data.transfers.find(x=>x.id===id));break;
   case'edit-finance':{const r=data.finance.find(x=>x.id===id);output=r?financeList(r.type,r):finance();break;}
@@ -612,7 +635,8 @@ document.addEventListener('click',e=>{
  if(t.dataset.theme){data.settings.theme=t.dataset.theme;data.settings.accent='';save();applyTheme();render();return;}
  if(t.dataset.delete){const k=t.dataset.delete,id=t.dataset.id;if(!LISTS.includes(k))return;
   if(k==='accounts'&&(data.finance.some(x=>x.accountId===id)||data.transfers.some(x=>x.from===id||x.to===id)||data.investmentMoves.some(x=>x.accountId===id)||data.cardPayments.some(x=>x.accountId===id))){notify('Remova ou altere os lançamentos vinculados antes de excluir a conta.');return;}
-  if(k==='finance'&&data.finance.some(x=>x.id===id&&isCard(x))&&cardTotals(data.finance.filter(x=>x.id!==id)).due<0){notify('Remova ou ajuste pagamentos de cartão antes de excluir esta compra.');return;}
+  if(k==='creditCards'&&(data.finance.some(x=>isCard(x)&&x.cardId===id)||data.cardPayments.some(x=>x.cardId===id))){notify('Este cartão tem histórico. Edite o nome ou remova os lançamentos vinculados antes de excluir.');return;}
+  if(k==='finance'&&data.finance.some(x=>x.id===id&&isCard(x))&&!validCardLedger(data.finance.filter(x=>x.id!==id),data.cardPayments)){notify('Ajuste os pagamentos desse cartão antes de excluir a compra.');return;}
   if(k==='investments'&&data.investmentMoves.some(x=>x.assetId===id)){notify('Exclua as movimentações deste investimento primeiro.');return;}
   if(k==='investmentMoves'){
    const m=data.investmentMoves.find(x=>x.id===id);
@@ -654,7 +678,9 @@ document.addEventListener('change',async e=>{
  }
  if(t.hasAttribute?.('data-fin-category')){
   const card=t.value===CARD_CATEGORY,field=document.getElementById('fin-account-field'),select=document.getElementById('accountId'),note=document.getElementById('fin-card-note');
-  if(field&&select&&note){field.hidden=card;select.disabled=card;select.required=!card&&!t.closest('form')?.dataset.id;note.hidden=!card;}return;
+  const cardFieldEl=document.getElementById('fin-card-field'),cardSelect=document.getElementById('cardId');
+  if(field&&select&&note){field.hidden=card;select.disabled=card;select.required=!card&&!t.closest('form')?.dataset.id;note.hidden=!card;}
+  if(cardFieldEl&&cardSelect){cardFieldEl.hidden=!card;cardSelect.disabled=!card;cardSelect.required=card;}return;
  }
  if(t.hasAttribute?.('data-fin-month')){selectedMonth=t.value;render();return;}
  if(t.hasAttribute?.('data-move-destination')){const section=document.getElementById('move-account');if(section)section.hidden=t.value!=='account';return;}
@@ -717,6 +743,11 @@ document.addEventListener('submit',async e=>{
  const validNonnegative=v=>v!==''&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=999999999.99&&Math.abs(Number(v)*100-cents(v))<.0001;
  const existsAccount=id=>data.accounts.some(x=>x.id===id);
  const persist=(list,record,old)=>setList(list,old?data[list].map(x=>x.id===old.id?record:x):[record,...data[list]]);
+ if(k==='credit-card'){
+  const old=data.creditCards.find(x=>x.id===f.dataset.id),title=String(obj.title||'').trim().slice(0,80);
+  if(!title||f.dataset.id&&!old){notify('Confira o nome do cartão.');return;}
+  if(persist('creditCards',{...old,id:old?.id||uid(),title},old)){backNav();notify('Cartão salvo.');}return;
+ }
  if(k==='account'){
   const old=data.accounts.find(x=>x.id===f.dataset.id),title=String(obj.title||'').trim();
   if(!title||!validNonnegative(obj.opening)||!validNonnegative(obj.thirdParty)){notify('Confira nome e valores.');return;}
@@ -742,17 +773,19 @@ document.addEventListener('submit',async e=>{
    const old=data.finance.find(x=>x.id===f.dataset.id);
    if(f.dataset.id&&!old){notify('Movimentação não encontrada.');return;}
    const card=type==='out'&&obj.category===CARD_CATEGORY;
+   if(card&&!data.creditCards.some(c=>c.id===obj.cardId)){notify('Selecione ou cadastre um cartão.');return;}
    if(!card&&(!old||isCard(old)||obj.accountId)&&!existsAccount(obj.accountId)){notify('Selecione uma conta cadastrada.');return;}
    const record={...old,id:old?.id||uid(),title,type,amount:cents(obj.amount)/100,date:obj.date,body:String(obj.body||'').slice(0,500),accountId:card?'':obj.accountId||'',category:ownCategories[type].includes(obj.category)?obj.category:'Outros'};
-   if(cardTotals([...data.finance.filter(x=>x.id!==old?.id),record]).due<0){notify('Ajuste os pagamentos de cartão antes de reduzir o total de compras.');return;}
+   if(card)record.cardId=obj.cardId;else delete record.cardId;
+   if(!validCardLedger([...data.finance.filter(x=>x.id!==old?.id),record],data.cardPayments)){notify('Ajuste os pagamentos vinculados antes de reduzir ou mover compras deste cartão.');return;}
    if(persist(k,record,old)){if(old)backNav();else render();notify('Movimentação registrada.');}return;
  }
  if(k==='card-payment'){
   const old=data.cardPayments.find(x=>x.id===f.dataset.id);
   if(f.dataset.id&&!old){notify('Pagamento não encontrado.');return;}
-  if(!existsAccount(obj.accountId)||!validAmount(obj.amount)||!validDate(obj.date)){notify('Confira a conta, o valor e a data.');return;}
-  const record={...old,id:old?.id||uid(),accountId:obj.accountId,amount:cents(obj.amount)/100,date:obj.date,body:String(obj.body||'').slice(0,500)};
-  if(cardTotals(data.finance,[...data.cardPayments.filter(x=>x.id!==old?.id),record]).due<0){notify('O pagamento não pode superar o valor total a pagar.');return;}
+  if(!existsAccount(obj.accountId)||!data.creditCards.some(c=>c.id===obj.cardId)||!validAmount(obj.amount)||!validDate(obj.date)){notify('Confira o cartão, a conta, o valor e a data.');return;}
+  const record={...old,id:old?.id||uid(),cardId:obj.cardId,accountId:obj.accountId,amount:cents(obj.amount)/100,date:obj.date,body:String(obj.body||'').slice(0,500)};
+  if(!validCardLedger(data.finance,[...data.cardPayments.filter(x=>x.id!==old?.id),record])){notify('O pagamento não pode superar a dívida deste cartão.');return;}
   if(persist('cardPayments',record,old)){if(old)backNav();else render();notify('Pagamento registrado.');}return;
  }
  if(k==='investment'){
@@ -794,7 +827,7 @@ document.addEventListener('submit',async e=>{
  if(k==='activity'){
    const h=data.hobbies.find(x=>x.id===f.dataset.id);if(h){h.activities.push({id:uid(),title,done:false,rewardClaimed:false});save();render();}return;
  }
- if(!LISTS.includes(k)||['tasks','hobbies','progress','xpLog','finance','investments','investmentMoves','accounts','transfers','wealthHistory','routinePlans','cardPayments'].includes(k))return;
+ if(!LISTS.includes(k)||['tasks','hobbies','progress','xpLog','finance','investments','investmentMoves','accounts','transfers','wealthHistory','routinePlans','cardPayments','creditCards'].includes(k))return;
  const record={...obj,id:uid(),title,date:today()};
  if(CHECKABLE.has(k))record.done=false;
  if(k==='tasks'){record.xpReward=[10,20,30].includes(Number(obj.xpReward))?Number(obj.xpReward):10;record.xpClaimed=false;}

@@ -70,3 +70,6 @@ label:not(.tag):not(.toggle){display:block;color:var(--muted);font-size:12px;fon
 .card-debt-button strong{font-size:clamp(15px,4.2vw,22px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .card-debt-button small{display:block;font-size:11px;color:var(--muted)}
 #fin-account-field[hidden],#fin-card-note[hidden]{display:none!important}
+
+#fin-card-field[hidden]{display:none!important}
+.fin-inline-add{margin-top:8px;font-size:12px}
