@@ -1,6 +1,6 @@
 'use strict';
 const KEY='caverna-v1';
-const VERSION=8; // routine and calendar
+const VERSION=9; // credit cards and immediate recurrence closure
 const STATS=[['strength','Força'],['endurance','Resistência'],['agility','Agilidade'],['dexterity','Destreza'],['intellect','Intelecto'],['discipline','Disciplina']];
 const SECTIONS=[
  ['finance','Finanças','R$','Entradas, gastos e investimentos'],
@@ -16,7 +16,7 @@ const SECTIONS=[
  ['routine','Rotina','▦','Calendário e planejamento']
 ];
 const CHECKABLE=new Set(['tasks','goals','books','media','study','projects','habits']);
-const LISTS=['tasks','notes','goals','finance','books','media','habits','study','projects','health','food','progress','xpLog','hobbies','investments','investmentMoves','accounts','transfers','wealthHistory','routinePlans'];
+const LISTS=['tasks','notes','goals','finance','books','media','habits','study','projects','health','food','progress','xpLog','hobbies','investments','investmentMoves','accounts','transfers','wealthHistory','routinePlans','cardPayments'];
 const main=document.getElementById('main');
 const escapeHTML=(s='')=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=(x)=>Number.isFinite(Number(x))?Number(x):0;
@@ -132,7 +132,14 @@ function normalize(saved={}){
  // Old records have no account attribution. Preserve them as history, not cash movements.
  d.finance=d.finance.map(x=>({...x,accountId:x.accountId||'',category:x.category||'Outros'}));
  d.investmentMoves=d.investmentMoves.map(x=>({...x,accountId:x.accountId||'',destination:x.destination||(x.accountId?'account':'historical')}));
- d.routinePlans=d.routinePlans.map(p=>({...p,tags:validTags(p.tags).slice(0,2)}));
+ d.routinePlans=d.routinePlans.map(p=>{
+   const record={...p,tags:validTags(p.tags).slice(0,2)};
+   if(p.endDate&&!p.closedOn&&validDate(p.endDate)){
+    record.closedOn=p.endDate;
+    record.endDate=new Date(Date.parse(p.endDate+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+   }
+   return record;
+ });
  d.xp=Math.max(0,num(d.xp));initializeRpg(d,saved);d.schemaVersion=VERSION;return d;
 }
 let data, loadError=false;
@@ -205,13 +212,20 @@ function movementTotals(items){
 }
 const accountName=id=>data.accounts.find(x=>x.id===id)?.title||'Histórico / sem conta';
 const safeId=id=>escapeHTML(id||'');
-const ownCategories={in:['Salário','Renda extra','Presente','Outros'],out:['Alimentação','Transporte','Saúde','Moradia','Lazer','Educação','Contas','Outros']};
+const CARD_CATEGORY='Cartão de crédito';
+const isCard=x=>x.type==='out'&&x.category===CARD_CATEGORY;
+const ownCategories={in:['Salário','Renda extra','Presente','Outros'],out:['Alimentação','Transporte','Saúde','Moradia','Lazer','Educação','Contas',CARD_CATEGORY,'Outros']};
 const options=(arr,val)=>arr.map(x=>`<option ${x===val?'selected':''}>${escapeHTML(x)}</option>`).join('');
 const accountField=(name='accountId',label='Conta',val='',historical=false)=>`<label for="${name}">${label}</label><select name="${name}" id="${name}" required><option value="" ${!val?'selected':''}>${historical?'Sem conta (histórico)':'Selecione uma conta'}</option>${data.accounts.map(a=>`<option value="${safeId(a.id)}" ${val===a.id?'selected':''}>${escapeHTML(a.title)}</option>`).join('')}</select>`.replace(historical?' required':'__never__','');
+function cardTotals(finance=data.finance,payments=data.cardPayments){
+ const purchases=totalMoney(finance.filter(isCard)),paid=totalMoney(payments);
+ return {purchases,paid,due:(cents(purchases)-cents(paid))/100};
+}
 const cashEffect=x=>x.destination==='account'?(x.kind==='buy'?-cents(x.amount):cents(x.amount)):0;
 function balance(a){
  let v=cents(a.opening);
- for(const x of data.finance)if(x.accountId===a.id)v+=(x.type==='in'?1:-1)*cents(x.amount);
+ for(const x of data.finance)if(x.accountId===a.id&&!isCard(x))v+=(x.type==='in'?1:-1)*cents(x.amount);
+ for(const x of data.cardPayments)if(x.accountId===a.id)v-=cents(x.amount);
  for(const x of data.transfers){if(x.from===a.id)v-=cents(x.amount);if(x.to===a.id)v+=cents(x.amount);}
  for(const x of data.investmentMoves)if(x.accountId===a.id)v+=cashEffect(x);
  return v/100;
@@ -226,7 +240,8 @@ function financeSummary(){
  const cash=data.accounts.reduce((v,a)=>v+cents(balance(a)),0)/100;
  const invested=data.investments.reduce((v,a)=>v+cents(assetValue(a)),0)/100;
  const third=data.accounts.concat(data.investments).reduce((v,a)=>v+cents(a.thirdParty),0)/100;
- return {incoming,outgoing,...m,cash,invested,third,own:(cents(cash)+cents(invested)-cents(third))/100};
+ const card=cardTotals().due;
+ return {incoming,outgoing,...m,cash,invested,third,card,own:(cents(cash)+cents(invested)-cents(third)-cents(card))/100};
 }
 const finValue=(label,value,cls='')=>`<div class="fin-value"><small>${label}</small><strong class="${cls}">${money(value)}</strong></div>`;
 const editBtn=(page,id)=>`<button class="secondary fin-edit" data-open="${page}" data-id="${safeId(id)}">Editar</button>`;
@@ -234,12 +249,12 @@ const removeBtn=(k,id)=>`<button class="danger" data-delete="${k}" data-id="${sa
 const valueField=(name,label,value=0)=>`<label for="${name}">${label}</label><input id="${name}" name="${name}" type="number" step=".01" min="0" max="999999999.99" inputmode="decimal" required value="${num(value).toFixed(2)}">`;
 const summaryTile=(name,page,body)=>`<button class="tile wide" data-open="${page}"><strong>${name}</strong><small>${body}</small></button>`;
 function finance(){
- const s=financeSummary(),old=data.finance.some(x=>!x.accountId)||data.investmentMoves.some(x=>x.destination==='historical');
- return back()+heading('Finanças')+`<div class="panel fin-balance"><small>Saldo disponível em contas cadastradas</small><div class="stat">${money(s.cash)}</div><div class="fin-summary">${finValue('Investimentos (valor registrado)',s.invested)}${finValue('Patrimônio próprio registrado',s.own)}${finValue('Dinheiro de terceiros',s.third)}${finValue('Total sob controle',s.cash+s.invested)}</div></div>
+ const s=financeSummary(),old=data.finance.some(x=>!x.accountId&&!isCard(x))||data.investmentMoves.some(x=>x.destination==='historical');
+ return back()+heading('Finanças')+`<div class="panel fin-balance"><small>Saldo disponível em contas cadastradas</small><div class="row card-balance-row"><div class="stat">${money(s.cash)}</div><button class="card-debt-button" data-open="cards" aria-label="Ver cartões a pagar"><strong class="fin-negative">${s.card>0?'(−'+money(s.card)+')':money(0)}</strong><small>Cartões a pagar →</small></button></div><div class="fin-summary">${finValue('Investimentos (valor registrado)',s.invested)}${finValue(s.card>0?'Patrimônio próprio líquido':'Patrimônio próprio registrado',s.own)}${finValue('Dinheiro de terceiros',s.third)}${finValue('Total sob controle',s.cash+s.invested)}</div></div>
  ${old?'<div class="panel"><strong>Seus registros anteriores foram mantidos.</strong><p class="note">Eles não alteram as contas automaticamente. Cadastre os saldos que possui hoje e confira o valor das aplicações. Vincule um registro antigo a uma conta apenas se não estiver incluído no saldo inicial.</p></div>':''}
  <button class="tile wide" data-open="accounts"><div class="row between"><div><strong>Minhas contas</strong><small>${data.accounts.length} cadastradas · bancos e dinheiro</small></div><span class="fin-arrow">→</span></div></button>
  <div class="grid fin-nav" style="margin-top:10px"><button class="tile fin-tile" data-open="finance-in"><span class="glyph">↗</span><strong>Entradas</strong><span class="fin-total fin-positive">${money(s.incoming)}</span><small>Histórico</small></button><button class="tile fin-tile" data-open="finance-out"><span class="glyph">↘</span><strong>Gastos</strong><span class="fin-total fin-negative">${money(s.outgoing)}</span><small>Histórico</small></button>
- ${summaryTile('Transferências','transfers','Entre minhas contas')}${summaryTile('Resumo mensal','finance-month','Entradas, gastos e categorias')}</div>
+ ${summaryTile('Cartão de crédito','cards','Faturas e pagamentos')}${summaryTile('Transferências','transfers','Entre minhas contas')}${summaryTile('Resumo mensal','finance-month','Entradas, gastos e categorias')}</div>
  <button class="tile fin-invest-tile wide" data-open="investments"><div class="row"><span class="glyph">◇</span><div class="grow"><strong>Investimentos</strong><small>${data.investments.length} ativos cadastrados</small></div><span class="fin-arrow">→</span></div><div class="fin-summary">${finValue('Valor registrado',s.invested)}${finValue('Rendimentos registrados',s.income,'fin-positive')}</div></button>
  ${summaryTile('Evolução patrimonial','wealth','Histórico de saldos próprios registrados')}`;
 }
@@ -249,10 +264,18 @@ function accounts(){
 function accountForm(a){
  return back()+heading(a?'Editar conta':'Cadastrar conta')+`<form class="panel" data-form="account" data-id="${safeId(a?.id)}"><label for="title">Nome da conta</label><input id="title" name="title" required maxlength="80" placeholder="Nubank, Mercado Pago, dinheiro..." value="${escapeHTML(a?.title||'')}">${valueField('opening','Saldo inicial disponível (R$)',a?.opening)}<p class="note">Ao cadastrar, informe o dinheiro disponível hoje. Depois os lançamentos vinculados alteram o saldo. Editar o saldo inicial não apaga esses lançamentos.</p>${valueField('thirdParty','Valor reservado de terceiros (R$)',a?.thirdParty)}<p class="note">Informe somente o principal de terceiros que permanece nesta conta. Atualize esse valor se o principal for movimentado. Não o repita nos investimentos.</p><div class="actions"><button class="primary">Salvar conta</button></div></form>`;
 }
+function cardPage(record){
+ const s=cardTotals(),arr=data.cardPayments;
+ const rows=arr.map(x=>`<div class="history"><div class="row between"><div class="grow"><strong>Pagamento de cartão</strong><p class="note">${escapeHTML(dateLabel(x.date))} · ${escapeHTML(accountName(x.accountId))}</p>${x.body?`<p class="note hobby-note">${escapeHTML(x.body)}</p>`:''}</div><strong>${money(x.amount)}</strong></div><div class="actions">${editBtn('edit-card-payment',x.id)}${removeBtn('cardPayments',x.id)}</div></div>`).join('');
+ return back()+heading(record?'Editar pagamento':'Cartão de crédito')+`<div class="panel fin-balance"><small>Total dos cartões a pagar</small><div class="stat fin-negative">${s.due>0?'−'+money(s.due):money(0)}</div><div class="fin-summary">${finValue('Compras registradas',s.purchases)}${finValue('Pagamentos registrados',s.paid)}</div><p class="note">Todos os cartões ficam somados neste controle manual. As compras entram em Gastos; o dinheiro sai da conta somente quando você registra o pagamento.</p></div>`+
+ (data.accounts.length&&(s.due>0||record)?`<form class="panel" data-form="card-payment" data-id="${safeId(record?.id)}"><h3>${record?'Editar pagamento':'Registrar pagamento da fatura'}</h3>${accountField('accountId','Conta usada para pagar',record?.accountId)}${amountField('Valor pago (R$)').replace('placeholder="0,00"',`value="${record?num(record.amount):''}" placeholder="0,00"`)}${dateField().replace(localDate(),escapeHTML(record?.date||localDate()))}${noteField().replace('</textarea>',escapeHTML(record?.body||'')+'</textarea>')}<p class="note">Não registre novamente o pagamento como gasto. O lançamento já desconta a conta e reduz o saldo a pagar.</p><div class="actions"><button class="primary" type="submit">Salvar pagamento</button></div></form>`:s.due>0?'<div class="panel"><p>Cadastre uma conta para registrar o pagamento da fatura.</p><button class="secondary" data-open="account-form">Cadastrar conta</button></div>':'<div class="panel"><p class="note">Nenhum valor pendente de pagamento.</p></div>')+
+ (record?'':`<button class="secondary wide" data-open="finance-out">Registrar ou editar compras</button>`+section('Histórico de pagamentos',String(arr.length))+`<div class="panel">${rows||'<p class="empty">Nenhum pagamento registrado.</p>'}</div>`);
+}
+
 function financeList(type,record){
- const isIn=type==='in',title=isIn?'Entradas':'Gastos',arr=data.finance.filter(x=>x.type===type);
- const list=arr.map(x=>`<div class="history"><div class="row between"><div class="grow"><strong>${escapeHTML(x.title)}</strong><div class="note">${escapeHTML(dateLabel(x.date))} · ${escapeHTML(x.category)} · ${escapeHTML(accountName(x.accountId))}</div></div><strong class="${isIn?'fin-positive':'fin-negative'}">${isIn?'+':'−'}${money(x.amount)}</strong></div>${x.body?`<p class="note hobby-note">${escapeHTML(x.body)}</p>`:''}<div class="actions">${editBtn('edit-finance',x.id)}${removeBtn('finance',x.id)}</div></div>`).join('');
- return back()+heading(record?'Editar movimentação':title)+(!record?`<div class="panel"><small>Total histórico</small><div class="stat">${money(totalMoney(arr))}</div></div>`:'')+`${!data.accounts.length&&!record?'<div class="panel"><p>Cadastre uma conta antes de lançar movimentações novas.</p><button class="secondary" data-open="account-form">Cadastrar conta</button></div>':''}<form class="panel" data-form="finance" data-type="${type}" data-id="${safeId(record?.id)}"><label for="title">Descrição</label><input id="title" name="title" required maxlength="140" placeholder="${isIn?'Salário':'Mercado'}" value="${escapeHTML(record?.title||'')}">${amountField().replace('placeholder="0,00"',`value="${record?num(record.amount):''}" placeholder="0,00"`)}${accountField('accountId','Conta',record?.accountId,!!record)}<label for="category">Categoria</label><select id="category" name="category">${options(ownCategories[type],record?.category||'Outros')}</select>${dateField().replace(localDate(),escapeHTML(record?.date||localDate()))}${noteField().replace('</textarea>',escapeHTML(record?.body||'')+'</textarea>')}<div class="actions"><button class="primary" type="submit">${record?'Salvar edição':'Registrar'}</button></div></form>`+(record?'':section('Movimentações',String(arr.length))+`<div class="panel">${list||'<p class="empty">Nenhuma movimentação.</p>'}</div>`);
+ const isIn=type==='in',title=isIn?'Entradas':'Gastos',arr=data.finance.filter(x=>x.type===type),card=!!record&&isCard(record);
+ const list=arr.map(x=>`<div class="history"><div class="row between"><div class="grow"><strong>${escapeHTML(x.title)}</strong><div class="note">${escapeHTML(dateLabel(x.date))} · ${escapeHTML(x.category)} · ${escapeHTML(isCard(x)?'Fatura do cartão':accountName(x.accountId))}</div></div><strong class="${isIn?'fin-positive':'fin-negative'}">${isIn?'+':'−'}${money(x.amount)}</strong></div>${x.body?`<p class="note hobby-note">${escapeHTML(x.body)}</p>`:''}<div class="actions">${editBtn('edit-finance',x.id)}${removeBtn('finance',x.id)}</div></div>`).join('');
+ return back()+heading(record?'Editar movimentação':title)+(!record?`<div class="panel"><small>Total histórico</small><div class="stat">${money(totalMoney(arr))}</div></div>`:'')+`${!data.accounts.length&&!record?'<div class="panel"><p>Cadastre uma conta para entradas e gastos pagos à vista. Compras no cartão podem ser registradas sem conta.</p><button class="secondary" data-open="account-form">Cadastrar conta</button></div>':''}<form class="panel" data-form="finance" data-type="${type}" data-id="${safeId(record?.id)}"><label for="title">Descrição</label><input id="title" name="title" required maxlength="140" placeholder="${isIn?'Salário':'Mercado'}" value="${escapeHTML(record?.title||'')}">${amountField().replace('placeholder="0,00"',`value="${record?num(record.amount):''}" placeholder="0,00"`)}<label for="category">Categoria</label><select id="category" name="category" data-fin-category>${options(ownCategories[type],record?.category||'Outros')}</select><div id="fin-account-field" ${card?'hidden':''}>${card?accountField('accountId','Conta','',true).replace('<select ','<select disabled '):accountField('accountId','Conta',record?.accountId,!!record)}</div><p id="fin-card-note" class="note" ${card?'':'hidden'}>Compra a crédito: soma ao valor dos cartões a pagar. O saldo de conta só será alterado no pagamento da fatura.</p>${dateField().replace(localDate(),escapeHTML(record?.date||localDate()))}${noteField().replace('</textarea>',escapeHTML(record?.body||'')+'</textarea>')}<div class="actions"><button class="primary" type="submit">${record?'Salvar edição':'Registrar'}</button></div></form>`+(record?'':section('Movimentações',String(arr.length))+`<div class="panel">${list||'<p class="empty">Nenhuma movimentação.</p>'}</div>`);
 }
 function transfers(record){
  return back()+heading(record?'Editar transferência':'Transferências')+`<p class="note">Transferir entre suas contas não é entrada nem gasto.</p><form class="panel" data-form="transfer" data-id="${safeId(record?.id)}">${accountField('from','Conta de origem',record?.from)}${accountField('to','Conta de destino',record?.to)}${amountField().replace('placeholder="0,00"',`value="${record?num(record.amount):''}"`)}${dateField().replace(localDate(),escapeHTML(record?.date||localDate()))}${noteField().replace('</textarea>',escapeHTML(record?.body||'')+'</textarea>')}<div class="actions"><button class="primary">Salvar transferência</button></div></form>`+(record?'':section('Histórico')+`<div class="panel">${data.transfers.map(x=>`<div class="history"><strong>${escapeHTML(accountName(x.from))} → ${escapeHTML(accountName(x.to))}</strong><p>${money(x.amount)} · ${escapeHTML(dateLabel(x.date))}</p><div class="actions">${editBtn('edit-transfer',x.id)}${removeBtn('transfers',x.id)}</div></div>`).join('')||'<p class="empty">Nenhuma transferência.</p>'}</div>`);
@@ -267,7 +290,7 @@ function monthSummary(){
 }
 function wealth(){
  const s=financeSummary(),history=[...data.wealthHistory].sort((a,b)=>a.date.localeCompare(b.date)).slice(-12),max=Math.max(1,...history.map(x=>Math.abs(num(x.own))));
- return back()+heading('Evolução patrimonial')+`<div class="panel fin-balance"><small>Patrimônio próprio registrado</small><div class="stat">${money(s.own)}</div><p class="note">Confira contas, valores dos ativos e reservas de terceiros. Registre a fotografia de hoje quando os valores estiverem corretos.</p><div class="actions"><button class="primary" data-action="snapshot-wealth">Registrar hoje</button></div></div>`+section('Últimos registros')+`<div class="panel">${history.map(x=>`<div class="wealth-entry"><div class="row between"><small>${escapeHTML(dateLabel(x.date))}</small><strong>${money(x.own)}</strong></div><div class="progressbar"><span style="width:${Math.min(100,Math.abs(num(x.own))/max*100)}%;${x.own<0?'background:var(--danger)':''}"></span></div><div class="actions">${removeBtn('wealthHistory',x.id)}</div></div>`).join('')||'<p class="empty">Nenhum registro. O gráfico usa somente fotos patrimoniais salvas.</p>'}</div>`;
+ return back()+heading('Evolução patrimonial')+`<div class="panel fin-balance"><small>${s.card>0?'Patrimônio próprio líquido':'Patrimônio próprio registrado'}</small><div class="stat">${money(s.own)}</div><p class="note">Confira contas, valores dos ativos, cartões a pagar e reservas de terceiros. Registre a fotografia de hoje quando os valores estiverem corretos.</p><div class="actions"><button class="primary" data-action="snapshot-wealth">Registrar hoje</button></div></div>`+section('Últimos registros')+`<div class="panel">${history.map(x=>`<div class="wealth-entry"><div class="row between"><small>${escapeHTML(dateLabel(x.date))}</small><strong>${money(x.own)}</strong></div><div class="progressbar"><span style="width:${Math.min(100,Math.abs(num(x.own))/max*100)}%;${x.own<0?'background:var(--danger)':''}"></span></div><div class="actions">${removeBtn('wealthHistory',x.id)}</div></div>`).join('')||'<p class="empty">Nenhum registro. O gráfico usa somente fotos patrimoniais salvas.</p>'}</div>`;
 }
 function investments(){
  const s=financeSummary();
@@ -340,7 +363,7 @@ function hobbyDetail(h){
  return back()+heading(escapeHTML(h.title))+`<div class="panel">${safeImage(h.image)?`<img class="hobby-hero" src="${h.image}" alt="">`:''}<div class="row between"><strong>${escapeHTML(h.experience)}</strong><small>${escapeHTML(h.assessment)}</small></div><div class="tags">${h.tags.map(k=>`<span class="tag">${STATS.find(x=>x[0]===k)[1]}</span>`).join('')}</div>${h.body?`<h3>Por que me interessei?</h3><p class="hobby-note">${escapeHTML(h.body)}</p>`:''}${h.interests?`<h3 style="margin-top:14px">O que quero aprender</h3><p class="hobby-note">${escapeHTML(h.interests)}</p>`:''}<div class="actions"><button class="secondary" data-open="edit-hobby" data-id="${escapeHTML(h.id)}">Editar ficha</button><button class="danger" data-delete="hobbies" data-id="${escapeHTML(h.id)}">Excluir hobby</button></div></div>`+practicePanel(h)+suggestionPanel(h)+section('Atividades pendentes')+group(h.activities.filter(a=>!a.done),'Nenhuma atividade pendente.')+`<form class="panel" data-form="activity" data-id="${escapeHTML(h.id)}"><label for="title">Adicionar atividade</label><input id="title" name="title" maxlength="140" required placeholder="O próximo passo..."><div class="actions"><button class="primary">Adicionar</button></div></form>`+section('Concluídos')+group(h.activities.filter(a=>a.done),'Nenhuma atividade concluída.')+`<p class="note">Novas atividades de exploração rendem 10 XP e 0,1 ponto dividido entre os atributos do hobby. Práticas para os marcos são registradas como tarefas vinculadas. Recompensas antigas continuam no histórico.</p>`;
 }
 function settings(){
- return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.8</p>`;
+ return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.8.1</p>`;
 }
 function appearance(){
  let s=data.settings;return back()+heading('Editar aplicativo')+`<div class="panel"><h3>Tema</h3><div class="theme-option" style="margin-top:12px">${[['gold','Preto e dourado'],['violet','Roxo original']].map(([k,n])=>`<button class="tile" data-theme="${k}" aria-pressed="${s.theme===k}"><span class="theme-sample ${k}"></span><strong>${n}</strong></button>`).join('')}</div></div><form class="panel" data-form="settings"><h3>Preferências</h3><label for="name">Nome (opcional)</label><input id="name" name="name" maxlength="60" value="${escapeHTML(s.name)}" placeholder="Como quer ser chamado?"><label for="accent">Cor de destaque personalizada</label><div class="row"><input id="accent" name="accent" type="color" value="${/^#[0-9a-f]{6}$/i.test(s.accent||'')?s.accent:themes[s.theme]?.accent||themes.gold.accent}"><label class="toggle"><input type="checkbox" name="customAccent" ${s.accent?'checked':''}>Usar cor personalizada</label></div><label class="toggle"><input type="checkbox" name="splash" ${s.splash?'checked':''}>Mostrar abertura ao iniciar</label><div class="actions"><button class="primary">Salvar preferências</button></div></form>`;
@@ -392,7 +415,13 @@ function habitStreak(p,todayISO=localDate(),d=data,index=routineIndex(d)){
 }
 function agendaFor(day,d=data,index=routineIndex(d)){
  const rows=d.routinePlans.filter(p=>planOn(p,day)).map(p=>({plan:p,task:index.get(p.id+'|'+day),date:day}));
- for(const t of d.tasks)if(!t.routineId&&t.dueDate===day)rows.push({task:t,date:day});
+ for(const t of d.tasks)if(t.dueDate===day){
+  if(!t.routineId)rows.push({task:t,date:day});
+  else if(t.done&&!rows.some(r=>r.plan?.id===t.routineId)){
+   const plan=d.routinePlans.find(p=>p.id===t.routineId);
+   if(plan)rows.push({plan,task:t,date:day});
+  }
+ }
  return rows;
 }
 const agendaDone=row=>!!row.task?.done;
@@ -413,8 +442,8 @@ function weeklyStats(day,d=data,todayISO=localDate()){
 function routineRow(row){
  const {plan:p,task:t,date}=row,done=agendaDone(row),item=t||p,kind=p?(p.kind==='habit'?'Hábito':'Recorrente'):'Tarefa';
  const attrs=validTags(item.tags).map(k=>STATS.find(x=>x[0]===k)[1]).join(' / ');
- const desc=kind+' · '+num(item.xpReward||10)+' XP'+(attrs?' · '+attrs:'');
- return `<div class="item routine-item"><input type="checkbox" aria-label="${done?'Desfazer':'Concluir'} ${escapeHTML(item.title)}" ${p?'data-routine-check="'+escapeHTML(p.id)+'" data-date="'+date+'"':'data-check="tasks" data-id="'+escapeHTML(t.id)+'"'} ${done?'checked':''} ${!done&&p&&date>localDate()?'disabled':''}><div class="desc ${done?'done':''}"><strong>${escapeHTML(item.title)}</strong>${item.body?`<p class="note hobby-note">${escapeHTML(item.body)}</p>`:''}<p class="note">${escapeHTML(desc)}</p></div><button class="secondary task-edit" data-open="${p?'edit-routine':'edit-task'}" data-id="${escapeHTML(p?.id||t.id)}">Editar</button></div>`;
+ const desc=kind+(p?.endDate&&!done?' · Encerrado':'')+' · '+num(item.xpReward||10)+' XP'+(attrs?' · '+attrs:'');
+ return `<div class="item routine-item"><input type="checkbox" aria-label="${done?'Desfazer':'Concluir'} ${escapeHTML(item.title)}" ${p?'data-routine-check="'+escapeHTML(p.id)+'" data-date="'+date+'"':'data-check="tasks" data-id="'+escapeHTML(t.id)+'"'} ${done?'checked':''} ${!done&&p&&(date>localDate()||p.endDate)?'disabled':''}><div class="desc ${done?'done':''}"><strong>${escapeHTML(item.title)}</strong>${item.body?`<p class="note hobby-note">${escapeHTML(item.body)}</p>`:''}<p class="note">${escapeHTML(desc)}</p></div><button class="secondary task-edit" data-open="${p?'edit-routine':'edit-task'}" data-id="${escapeHTML(p?.id||t.id)}">Editar</button></div>`;
 }
 function agendaPanel(day){
  const all=agendaFor(day),pending=all.filter(x=>!agendaDone(x)),done=all.filter(agendaDone);
@@ -446,11 +475,11 @@ function planForm(p,kind='task'){
  const type=p?.kind||(kind==='habit'?'habit':'task'),locked=!!p&&(p.startDate<localDate()||data.tasks.some(t=>t.routineId===p.id));
  const ended=!!p?.endDate;
  const freq=p?.frequency||'daily',value=p?.xpReward||10,start=p?.startDate||routineDay;
- return back()+heading(p?'Editar recorrência':type==='habit'?'Novo hábito':'Nova tarefa recorrente')+`<form class="panel" data-form="routine-plan" data-id="${escapeHTML(p?.id||'')}" data-kind="${type}"><label for="title">Nome</label><input id="title" name="title" maxlength="140" required placeholder="${type==='habit'?'Ex.: Ler 15 minutos':'Ex.: Estudar drones'}" value="${escapeHTML(p?.title||'')}"><label for="body">Observações (opcional)</label><textarea id="body" name="body" maxlength="1000">${escapeHTML(p?.body||'')}</textarea><label for="frequency">Frequência</label><select id="frequency" name="frequency" ${locked||ended?'disabled':''}>${Object.entries(FREQ_LABELS).map(([v,n])=>`<option value="${v}" ${v===freq?'selected':''}>${n}</option>`).join('')}</select><label for="startDate">Data de início</label><input id="startDate" name="startDate" type="date" min="1900-01-01" max="2100-12-31" value="${start}" required ${locked||ended?'disabled':''}><p class="note">${locked||ended?'O período já começou. Encerre esta rotina e crie outra para mudar a frequência.':'Semanal: repete no dia da semana escolhido. Mensal: repete no mesmo dia, ou no último dia de meses mais curtos.'}</p><label for="xpReward">Dificuldade por conclusão</label><select id="xpReward" name="xpReward">${DIFFICULTIES.map(([v,n,x,pts])=>`<option value="${v}" ${x===value?'selected':''}>${n} · ${x} XP · ${statText(pts/100)} ponto</option>`).join('')}</select><label>Atributos (até 2)</label><div class="tags">${STATS.map(([k,n])=>`<label class="tag"><input type="checkbox" name="tags" value="${k}" data-task-tag ${p?.tags?.includes(k)?'checked':''}>${n}</label>`).join('')}</div><p class="note">Cada dia programado vale uma conclusão. Alterações nas recompensas não mudam conclusões registradas anteriormente.</p><div class="actions"><button class="primary" type="submit">Salvar ${type==='habit'?'hábito':'recorrência'}</button></div></form>`+(p&&!ended?`<div class="panel"><h3>Encerrar recorrência</h3><p class="note">A rotina termina ao final de hoje. O histórico e o XP já conquistado ficam preservados.</p><button class="danger" data-end-routine="${escapeHTML(p.id)}">Encerrar</button></div>`:ended?`<p class="note">Encerrada em ${dayLabel(p.endDate)}.</p>`:'');
+ return back()+heading(p?'Editar recorrência':type==='habit'?'Novo hábito':'Nova tarefa recorrente')+`<form class="panel" data-form="routine-plan" data-id="${escapeHTML(p?.id||'')}" data-kind="${type}"><label for="title">Nome</label><input id="title" name="title" maxlength="140" required placeholder="${type==='habit'?'Ex.: Ler 15 minutos':'Ex.: Estudar drones'}" value="${escapeHTML(p?.title||'')}"><label for="body">Observações (opcional)</label><textarea id="body" name="body" maxlength="1000">${escapeHTML(p?.body||'')}</textarea><label for="frequency">Frequência</label><select id="frequency" name="frequency" ${locked||ended?'disabled':''}>${Object.entries(FREQ_LABELS).map(([v,n])=>`<option value="${v}" ${v===freq?'selected':''}>${n}</option>`).join('')}</select><label for="startDate">Data de início</label><input id="startDate" name="startDate" type="date" min="1900-01-01" max="2100-12-31" value="${start}" required ${locked||ended?'disabled':''}><p class="note">${locked||ended?'O período já começou. Encerre esta rotina e crie outra para mudar a frequência.':'Semanal: repete no dia da semana escolhido. Mensal: repete no mesmo dia, ou no último dia de meses mais curtos.'}</p><label for="xpReward">Dificuldade por conclusão</label><select id="xpReward" name="xpReward">${DIFFICULTIES.map(([v,n,x,pts])=>`<option value="${v}" ${x===value?'selected':''}>${n} · ${x} XP · ${statText(pts/100)} ponto</option>`).join('')}</select><label>Atributos (até 2)</label><div class="tags">${STATS.map(([k,n])=>`<label class="tag"><input type="checkbox" name="tags" value="${k}" data-task-tag ${p?.tags?.includes(k)?'checked':''}>${n}</label>`).join('')}</div><p class="note">Cada dia programado vale uma conclusão. Alterações nas recompensas não mudam conclusões registradas anteriormente.</p><div class="actions"><button class="primary" type="submit">Salvar ${type==='habit'?'hábito':'recorrência'}</button></div></form>`+(p&&!ended?`<div class="panel"><h3>Encerrar recorrência</h3><p class="note">A rotina é interrompida imediatamente. Conclusões e XP já conquistados são preservados.</p><button class="danger" data-end-routine="${escapeHTML(p.id)}">Encerrar</button></div>`:ended?`<p class="note">Encerrada em ${dayLabel(p.closedOn||p.endDate)}.</p>`:'')+(p?`<div class="panel"><h3>Excluir definitivamente</h3><p class="note">Remove a recorrência, suas conclusões e recompensas. Para preservar o progresso, use Encerrar.</p><button class="danger" data-delete-routine="${escapeHTML(p.id)}">Excluir recorrência</button></div>`:'');
 }
 function planCard(p){
  const n=p.kind==='habit'?habitStreak(p):0;
- return `<div class="panel routine-plan-card"><div class="row between"><div class="grow"><strong>${escapeHTML(p.title)}</strong><p class="note">${FREQ_LABELS[p.frequency]||'—'} · ${p.kind==='habit'?'Hábito':'Tarefa'} · ${num(p.xpReward)} XP</p></div><button class="secondary task-edit" data-open="edit-routine" data-id="${escapeHTML(p.id)}">Editar</button></div>${!p.endDate&&p.kind==='habit'?`<div class="streak"><strong>${n}</strong><small> ${n===1?'dia programado cumprido':'dias programados cumpridos'} em sequência</small></div>`:''}<p class="note">Início: ${dayLabel(p.startDate)}${p.endDate?' · Encerrada: '+dayLabel(p.endDate):''}</p></div>`;
+ return `<div class="panel routine-plan-card"><div class="row between"><div class="grow"><strong>${escapeHTML(p.title)}</strong><p class="note">${FREQ_LABELS[p.frequency]||'—'} · ${p.kind==='habit'?'Hábito':'Tarefa'} · ${num(p.xpReward)} XP</p></div><button class="secondary task-edit" data-open="edit-routine" data-id="${escapeHTML(p.id)}">Editar</button></div>${!p.endDate&&p.kind==='habit'?`<div class="streak"><strong>${n}</strong><small> ${n===1?'dia programado cumprido':'dias programados cumpridos'} em sequência</small></div>`:''}<p class="note">Início: ${dayLabel(p.startDate)}${p.endDate?' · Encerrada: '+dayLabel(p.closedOn||p.endDate):''}</p><div class="actions">${!p.endDate?`<button class="secondary task-edit" data-end-routine="${escapeHTML(p.id)}">Encerrar</button>`:''}<button class="danger" data-delete-routine="${escapeHTML(p.id)}">Excluir</button></div></div>`;
 }
 function plansPage(habitsOnly=false){
  const arr=data.routinePlans.filter(p=>!habitsOnly||p.kind==='habit');
@@ -459,9 +488,11 @@ function plansPage(habitsOnly=false){
 }
 function setRoutineDone(id,day,done){
  const p=data.routinePlans.find(x=>x.id===id);
- if(!p||!isRoutineDate(day)||!planOn(p,day))return;
- if(done&&day>localDate()){notify('Esta prática está programada para uma data futura.');render();return;}
+ if(!p||!isRoutineDate(day))return;
  const existing=routineIndex().get(id+'|'+day);
+ if(done&&p.endDate){notify('Esta recorrência foi encerrada.');render();return;}
+ if(!planOn(p,day)&&!existing?.done)return;
+ if(done&&day>localDate()){notify('Esta prática está programada para uma data futura.');render();return;}
  if(existing){setTaskDone(existing,done);return;}
  if(!done)return;
  const newTask={id:uid(),routineId:p.id,routineKind:p.kind,dueDate:day,title:p.title,body:p.body||'',tags:[...p.tags],xpReward:p.xpReward,hobbyId:'',date:today(),done:true,completedDate:today(),completedISO:localDate()};
@@ -476,7 +507,7 @@ function homeRoutine(){
 
 let routineDay=localDate();
 let route={page:'home',id:''};
-const known=new Set(['home','menu','tasks','edit-task','practice-task','scheduled-task','routine','routine-day','calendar','routine-week','routine-plans','new-routine','edit-routine','legacy-habits','notes','progress','edit-stats','settings','appearance','new-hobby','hobby','edit-hobby','finance-in','finance-out','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
+const known=new Set(['home','menu','tasks','edit-task','practice-task','scheduled-task','routine','routine-day','calendar','routine-week','routine-plans','new-routine','edit-routine','legacy-habits','notes','progress','edit-stats','settings','appearance','new-hobby','hobby','edit-hobby','finance-in','finance-out','cards','edit-card-payment','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
 function validRoute(r){return r&&known.has(r.page)?{page:r.page,id:String(r.id||'')}:{page:'home',id:''};}
 function render(){
  const {page,id}=route;
@@ -492,7 +523,7 @@ function render(){
   case'new-routine':output=planForm(null,id);break;
   case'edit-routine':{const p=data.routinePlans.find(x=>x.id===id);output=p?planForm(p):plansPage();break;}
   case'scheduled-task':output=back()+heading('Nova tarefa programada')+taskForm(null,null,isRoutineDate(id)?id:localDate());break;
-  case'notes':output=notes();break;case'finance':output=finance();break;case'finance-in':output=financeList('in');break;case'finance-out':output=financeList('out');break;
+  case'notes':output=notes();break;case'finance':output=finance();break;case'finance-in':output=financeList('in');break;case'finance-out':output=financeList('out');break;case'cards':output=cardPage();break;case'edit-card-payment':{const r=data.cardPayments.find(x=>x.id===id);output=cardPage(r);break;}
   case'accounts':output=accounts();break;case'account-form':output=accountForm(data.accounts.find(x=>x.id===id));break;
   case'transfers':output=transfers();break;case'edit-transfer':output=transfers(data.transfers.find(x=>x.id===id));break;
   case'edit-finance':{const r=data.finance.find(x=>x.id===id);output=r?financeList(r.type,r):finance();break;}
@@ -533,6 +564,7 @@ async function readPicture(file){
 }
 function setTaskDone(x,done){
  if(!!x.done===done)return;
+ if(done&&x.routineId&&data.routinePlans.find(p=>p.id===x.routineId)?.endDate){notify('Esta recorrência foi encerrada.');render();return;}
  if(done&&x.routineId&&x.dueDate>localDate()){notify('Esta prática está programada para uma data futura.');render();return;}
  const before=data.xp;
  if(rpgChange(()=>{x.done=done;x.completedDate=done?today():'';x.completedISO=done?localDate():'';if(done&&!x.rpgAward)x.rpgAward=taskReward(x);if(!done&&x.rpgAward&&!x.rpgAward.legacy)delete x.rpgAward;})){
@@ -550,8 +582,16 @@ document.addEventListener('click',e=>{
  if(t.dataset.routineMonth){const day=shiftMonth(routineDay,Number(t.dataset.routineMonth));if(isRoutineDate(day)){routineDay=day;render();}return;}
  if(t.dataset.endRoutine){
   const p=data.routinePlans.find(x=>x.id===t.dataset.endRoutine&&!x.endDate);
-  if(p&&confirm('Encerrar ao final de hoje? O histórico e as recompensas serão mantidos.')){
-   if(rpgChange(()=>{p.endDate=localDate();}))backNav();
+  if(p&&confirm('Encerrar agora? As próximas conclusões serão bloqueadas e o XP conquistado será mantido.')){
+   if(rpgChange(()=>{p.closedOn=localDate();p.endDate=shiftDay(p.closedOn,-1);})){notify('Recorrência encerrada.');if(route.page==='edit-routine')backNav();}
+  }return;
+ }
+ if(t.dataset.deleteRoutine){
+  const p=data.routinePlans.find(x=>x.id===t.dataset.deleteRoutine);
+  if(!p)return;
+  const completed=data.tasks.filter(x=>x.routineId===p.id&&x.done).length;
+  if(confirm('Excluir definitivamente "'+p.title+'"? '+completed+' conclusão(ões) e as recompensas correspondentes serão removidas.')){
+   if(rpgChange(()=>{data.routinePlans=data.routinePlans.filter(x=>x.id!==p.id);data.tasks=data.tasks.filter(x=>x.routineId!==p.id);})){notify('Recorrência excluída.');if(route.page==='edit-routine')backNav();}
   }return;
  }
  if(t.dataset.suggest){
@@ -571,7 +611,8 @@ document.addEventListener('click',e=>{
  if(t.hasAttribute('data-back')){backNav();return;}
  if(t.dataset.theme){data.settings.theme=t.dataset.theme;data.settings.accent='';save();applyTheme();render();return;}
  if(t.dataset.delete){const k=t.dataset.delete,id=t.dataset.id;if(!LISTS.includes(k))return;
-  if(k==='accounts'&&(data.finance.some(x=>x.accountId===id)||data.transfers.some(x=>x.from===id||x.to===id)||data.investmentMoves.some(x=>x.accountId===id))){notify('Remova ou altere os lançamentos vinculados antes de excluir a conta.');return;}
+  if(k==='accounts'&&(data.finance.some(x=>x.accountId===id)||data.transfers.some(x=>x.from===id||x.to===id)||data.investmentMoves.some(x=>x.accountId===id)||data.cardPayments.some(x=>x.accountId===id))){notify('Remova ou altere os lançamentos vinculados antes de excluir a conta.');return;}
+  if(k==='finance'&&data.finance.some(x=>x.id===id&&isCard(x))&&cardTotals(data.finance.filter(x=>x.id!==id)).due<0){notify('Remova ou ajuste pagamentos de cartão antes de excluir esta compra.');return;}
   if(k==='investments'&&data.investmentMoves.some(x=>x.assetId===id)){notify('Exclua as movimentações deste investimento primeiro.');return;}
   if(k==='investmentMoves'){
    const m=data.investmentMoves.find(x=>x.id===id);
@@ -579,6 +620,7 @@ document.addEventListener('click',e=>{
    const a=data.investments.find(x=>x.id===m.assetId);
    if(a&&UNIT_TYPES.has(a.type)&&movementTotals(data.investmentMoves.filter(x=>x.assetId===a.id&&x.id!==id)).quantity<0){notify('Esta exclusão deixaria a quantidade negativa. Remova as vendas relacionadas primeiro.');return;}
   }
+  if(k==='routinePlans'){return;}
   if(k==='tasks'&&data.tasks.find(x=>x.id===id)?.routineId){notify('Desmarque a atividade na rotina para desfazer a conclusão.');return;}
   if(k==='tasks'){if(confirm('Excluir tarefa? A recompensa da conclusão será retirada.'))rpgChange(()=>{data.tasks=data.tasks.filter(x=>x.id!==id);});return;}
   if(k==='hobbies'&&data.tasks.some(x=>x.hobbyId===id)){notify('Desvincule as tarefas de prática antes de excluir este hobby.');return;}
@@ -589,7 +631,7 @@ document.addEventListener('click',e=>{
  }
  if(t.dataset.removeActivity){const h=data.hobbies.find(x=>x.id===t.dataset.hobby);if(h&&confirm('Excluir esta atividade?')){rpgChange(()=>{h.activities=h.activities.filter(a=>a.id!==t.dataset.removeActivity);});}return;}
  if(t.dataset.action==='snapshot-wealth'){
-  const d=localDate(),sum=financeSummary(),record={id:uid(),date:d,own:sum.own,cash:sum.cash,invested:sum.invested,third:sum.third};
+  const d=localDate(),sum=financeSummary(),record={id:uid(),date:d,own:sum.own,cash:sum.cash,invested:sum.invested,third:sum.third,card:sum.card};
   if(data.wealthHistory.some(x=>x.date===d)&&!confirm('Atualizar o registro patrimonial de hoje?'))return;
   if(setList('wealthHistory',[record,...data.wealthHistory.filter(x=>x.date!==d)])){render();notify('Patrimônio registrado.');}return;
  }
@@ -609,6 +651,10 @@ document.addEventListener('change',async e=>{
  if(t.hasAttribute?.('data-task-tag')){
   const tags=t.closest('form').querySelectorAll('[data-task-tag]:checked');
   if(tags.length>2){t.checked=false;notify('Escolha no máximo dois atributos.');}return;
+ }
+ if(t.hasAttribute?.('data-fin-category')){
+  const card=t.value===CARD_CATEGORY,field=document.getElementById('fin-account-field'),select=document.getElementById('accountId'),note=document.getElementById('fin-card-note');
+  if(field&&select&&note){field.hidden=card;select.disabled=card;select.required=!card&&!t.closest('form')?.dataset.id;note.hidden=!card;}return;
  }
  if(t.hasAttribute?.('data-fin-month')){selectedMonth=t.value;render();return;}
  if(t.hasAttribute?.('data-move-destination')){const section=document.getElementById('move-account');if(section)section.hidden=t.value!=='account';return;}
@@ -650,7 +696,7 @@ document.addEventListener('submit',async e=>{
   const frequency=locked?old.frequency:obj.frequency,startDate=locked?old.startDate:obj.startDate;
   const title=String(obj.title||'').trim(),tags=validTags(fd.getAll('tags')),value=Number(obj.xpReward);
   if(!title||!['habit','task'].includes(kind)||!Object.hasOwn(FREQ_LABELS,frequency)||!isRoutineDate(startDate)||tags.length>2||![10,20,40].includes(value)){notify('Confira nome, frequência, data, dificuldade e atributos.');return;}
-  const record={...old,id:old?.id||uid(),title:title.slice(0,140),body:String(obj.body||'').slice(0,1000),kind,frequency,startDate,xpReward:value,tags,endDate:old?.endDate||''};
+  const record={...old,id:old?.id||uid(),title:title.slice(0,140),body:String(obj.body||'').slice(0,1000),kind,frequency,startDate,xpReward:value,tags,endDate:old?.endDate||'',closedOn:old?.closedOn||''};
   if(rpgChange(()=>{data.routinePlans=old?data.routinePlans.map(x=>x.id===old.id?record:x):[record,...data.routinePlans];})){notify('Recorrência salva.');backNav();}return;
  }
  if(k==='task-rpg'){
@@ -694,9 +740,20 @@ document.addEventListener('submit',async e=>{
    if(!title){notify('Preencha a descrição.');return;}
    if(!['in','out'].includes(type)||!validAmount(obj.amount)||!validDate(obj.date)){notify('Confira o valor e a data.');return;}
    const old=data.finance.find(x=>x.id===f.dataset.id);
-   if((!old||obj.accountId)&&!existsAccount(obj.accountId)){notify('Selecione uma conta cadastrada.');return;}
-   const record={...old,id:old?.id||uid(),title,type,amount:cents(obj.amount)/100,date:obj.date,body:String(obj.body||'').slice(0,500),accountId:obj.accountId||'',category:ownCategories[type].includes(obj.category)?obj.category:'Outros'};
+   if(f.dataset.id&&!old){notify('Movimentação não encontrada.');return;}
+   const card=type==='out'&&obj.category===CARD_CATEGORY;
+   if(!card&&(!old||isCard(old)||obj.accountId)&&!existsAccount(obj.accountId)){notify('Selecione uma conta cadastrada.');return;}
+   const record={...old,id:old?.id||uid(),title,type,amount:cents(obj.amount)/100,date:obj.date,body:String(obj.body||'').slice(0,500),accountId:card?'':obj.accountId||'',category:ownCategories[type].includes(obj.category)?obj.category:'Outros'};
+   if(cardTotals([...data.finance.filter(x=>x.id!==old?.id),record]).due<0){notify('Ajuste os pagamentos de cartão antes de reduzir o total de compras.');return;}
    if(persist(k,record,old)){if(old)backNav();else render();notify('Movimentação registrada.');}return;
+ }
+ if(k==='card-payment'){
+  const old=data.cardPayments.find(x=>x.id===f.dataset.id);
+  if(f.dataset.id&&!old){notify('Pagamento não encontrado.');return;}
+  if(!existsAccount(obj.accountId)||!validAmount(obj.amount)||!validDate(obj.date)){notify('Confira a conta, o valor e a data.');return;}
+  const record={...old,id:old?.id||uid(),accountId:obj.accountId,amount:cents(obj.amount)/100,date:obj.date,body:String(obj.body||'').slice(0,500)};
+  if(cardTotals(data.finance,[...data.cardPayments.filter(x=>x.id!==old?.id),record]).due<0){notify('O pagamento não pode superar o valor total a pagar.');return;}
+  if(persist('cardPayments',record,old)){if(old)backNav();else render();notify('Pagamento registrado.');}return;
  }
  if(k==='investment'){
    const title=String(obj.title||'').trim(),old=data.investments.find(x=>x.id===f.dataset.id);
@@ -737,7 +794,7 @@ document.addEventListener('submit',async e=>{
  if(k==='activity'){
    const h=data.hobbies.find(x=>x.id===f.dataset.id);if(h){h.activities.push({id:uid(),title,done:false,rewardClaimed:false});save();render();}return;
  }
- if(!LISTS.includes(k)||['tasks','hobbies','progress','xpLog','finance','investments','investmentMoves','accounts','transfers','wealthHistory','routinePlans'].includes(k))return;
+ if(!LISTS.includes(k)||['tasks','hobbies','progress','xpLog','finance','investments','investmentMoves','accounts','transfers','wealthHistory','routinePlans','cardPayments'].includes(k))return;
  const record={...obj,id:uid(),title,date:today()};
  if(CHECKABLE.has(k))record.done=false;
  if(k==='tasks'){record.xpReward=[10,20,30].includes(Number(obj.xpReward))?Number(obj.xpReward):10;record.xpClaimed=false;}

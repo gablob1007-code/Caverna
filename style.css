@@ -62,3 +62,11 @@ label:not(.tag):not(.toggle){display:block;color:var(--muted);font-size:12px;fon
 .streak{margin-top:9px;border-top:1px solid var(--line);padding-top:9px}.streak strong{font-size:21px;color:var(--accent)}
 .home-routine .note{margin-top:3px}
 @media(max-width:360px){.week-strip,.calendar-grid{gap:3px}.routine-day{font-size:13px}.routine-day small,.day-mark{font-size:9px}}
+
+/* Cartão de crédito v0.8.1 */
+.card-balance-row{justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:5px 0 14px}
+.card-balance-row .stat{min-width:0;overflow-wrap:anywhere}
+.card-debt-button{min-width:0;max-width:100%;padding:6px 0;border:0;background:transparent;text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:3px}
+.card-debt-button strong{font-size:clamp(15px,4.2vw,22px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.card-debt-button small{display:block;font-size:11px;color:var(--muted)}
+#fin-account-field[hidden],#fin-card-note[hidden]{display:none!important}
