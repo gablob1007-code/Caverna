@@ -1,6 +1,6 @@
 'use strict';
 const KEY='caverna-v1';
-const VERSION=10; // separate credit cards
+const VERSION=11; // structured personal areas
 const STATS=[['strength','Força'],['endurance','Resistência'],['agility','Agilidade'],['dexterity','Destreza'],['intellect','Intelecto'],['discipline','Disciplina']];
 const SECTIONS=[
  ['finance','Finanças','R$','Entradas, gastos e investimentos'],
@@ -193,13 +193,121 @@ function home(){
  ${homeRoutine()}${section('Acesso rápido')}<div class="grid area-grid">${SECTIONS.filter(s=>['study','projects','hobbies','health','finance','books'].includes(s[0])).map(tile).join('')}</div><div class="actions"><button class="secondary wide" data-open="menu">Ver todas as áreas →</button></div>`;
 }
 function menu(){return back()+heading('Meu espaço')+`<p class="intro">Todas as áreas do seu espaço pessoal.</p><button class="tile wide" data-open="progress"><span class="glyph">◇</span><strong>Ficha de personagem</strong><small>Nível, atributos e evolução</small></button>`+section('Minhas áreas')+`<div class="grid area-grid">${SECTIONS.map(tile).join('')}</div>`;}
-function listPage(id,title,placeholder){
- const arr=data[id]||[],check=CHECKABLE.has(id);
- const row=(x)=>`<div class="item">${check?`<input type="checkbox" aria-label="Concluir ${escapeHTML(x.title)}" data-check="${id}" data-id="${escapeHTML(x.id)}" ${x.done?'checked':''}>`:''}<div class="desc ${x.done?'done':''}"><strong>${escapeHTML(x.title||'Sem título')}</strong>${x.body?`<p class="note hobby-note">${escapeHTML(x.body)}</p>`:''}<div class="note">${escapeHTML(x.date||'')}${id==='tasks'?' · '+num(x.xpReward||10)+' XP':''}${x.done&&x.completedDate?' · concluído '+escapeHTML(x.completedDate):''}</div></div><button class="danger" data-delete="${id}" data-id="${escapeHTML(x.id)}" aria-label="Excluir registro">✕</button></div>`;
- const group=(a,msg)=>`<div class="panel">${a.length?a.map(row).join(''):`<div class="empty">${msg}</div>`}</div>`;
- return back()+heading(title)+`<form class="panel" data-form="${id}"><label for="title">${placeholder}</label><input id="title" name="title" maxlength="140" required placeholder="Escreva aqui..."><label for="body">Observações (opcional)</label><textarea id="body" name="body" placeholder="Detalhes..."></textarea>${id==='tasks'?'<label for="xpReward">Recompensa de XP</label><select id="xpReward" name="xpReward"><option value="10">Fácil · 10 XP</option><option value="20">Média · 20 XP</option><option value="30">Difícil · 30 XP</option></select>':''}<div class="actions"><button class="primary" type="submit">Adicionar</button></div></form>`+(check?section('Pendentes',String(arr.filter(x=>!x.done).length))+group(arr.filter(x=>!x.done),'Nenhum item pendente.')+section('Concluídos',String(arr.filter(x=>x.done).length))+group(arr.filter(x=>x.done),'Nenhum item concluído.'):section('Registros',String(arr.length))+group(arr,'Ainda não há registros.'));
+// Personal areas share the same record lifecycle, with fields tailored to each area.
+const AREAS={
+ health:{title:'Treinos e saúde',singular:'registro',add:'Registrar atividade',name:'Atividade ou registro',hint:'Caminhada, treino, consulta...',body:'Observações e como me senti',fields:[
+  {key:'kind',label:'Tipo de registro',choices:['Treino','Atividade física','Saúde','Outro']},
+  {key:'minutes',label:'Duração em minutos (opcional)',type:'number',max:1440}
+ ]},
+ food:{title:'Alimentação',singular:'refeição',add:'Registrar refeição',name:'O que comi',hint:'Descrição da refeição',body:'Observações',fields:[
+  {key:'kind',label:'Refeição',choices:['Café da manhã','Almoço','Lanche','Jantar','Ceia','Outra']},
+  {key:'time',label:'Horário (opcional)',type:'time'}
+ ]},
+ study:{title:'Estudos',singular:'estudo',add:'Novo estudo',name:'Curso, assunto ou disciplina',hint:'Fotogrametria, inglês...',body:'Anotações',track:true,fields:[
+  {key:'kind',label:'Tipo de estudo',choices:['Curso','Disciplina','Leitura','Prática','Outro']},
+  {key:'minutes',label:'Minutos de estudo registrados (opcional)',type:'number',max:999999},
+  {key:'progressDetail',label:'Progresso atual (opcional)',hint:'Módulo 2 de 8'},
+  {key:'nextStep',label:'Próximo passo (opcional)',hint:'Revisar a aula'}
+ ]},
+ books:{title:'Biblioteca',singular:'leitura',add:'Nova leitura',name:'Título',hint:'Nome do livro ou mangá',body:'Anotações sobre a leitura',track:true,fields:[
+  {key:'kind',label:'Formato',choices:['Livro','Mangá','Manhwa','HQ','Outro']},
+  {key:'creator',label:'Autor (opcional)'},
+  {key:'progressDetail',label:'Progresso de leitura (opcional)',hint:'Capítulo 15 ou página 80 de 200'}
+ ]},
+ media:{title:'Filmes e séries',singular:'título',add:'Adicionar título',name:'Título',hint:'Nome do filme ou série',body:'Anotações',track:true,fields:[
+  {key:'kind',label:'Formato',choices:['Filme','Série','Anime','Documentário','Outro']},
+  {key:'progressDetail',label:'Progresso (opcional)',hint:'Temporada 1, episódio 4'}
+ ]},
+ projects:{title:'Projetos pessoais',singular:'projeto',add:'Novo projeto',name:'Nome do projeto',hint:'Nome da ideia ou projeto',body:'Descrição do projeto',track:true,fields:[
+  {key:'category',label:'Área (opcional)',hint:'Tecnologia, trabalho...'},
+  {key:'targetDate',label:'Prazo (opcional)',type:'date'},
+  {key:'progressDetail',label:'Progresso (opcional)',hint:'Etapa 2 de 5'},
+  {key:'nextStep',label:'Próxima ação (opcional)',hint:'O que fazer a seguir'}
+ ]},
+ goals:{title:'Metas',singular:'meta',add:'Nova meta',name:'Objetivo',hint:'O que quero alcançar',body:'Motivação ou detalhes',track:true,fields:[
+  {key:'category',label:'Área (opcional)',hint:'Pessoal, profissional...'},
+  {key:'targetDate',label:'Prazo (opcional)',type:'date'},
+  {key:'progressDetail',label:'Progresso (opcional)',hint:'Etapa alcançada ou percentual'},
+  {key:'nextStep',label:'Próximo passo (opcional)'}
+ ]},
+ notes:{title:'Notas e diário',singular:'nota',add:'Nova nota',name:'Título',hint:'Uma ideia...',body:'Anotação',fields:[]},
+ habits:{title:'Hábitos anteriores',singular:'registro',add:'Novo registro antigo',name:'Descrição',hint:'Registro anterior à rotina',body:'Observações',track:true,fields:[]}
+};
+const AREA_STATUS={planned:'A começar',active:'Em andamento',done:'Concluído'};
+const areaStatus=x=>x.done?'done':x.status==='active'?'active':'planned';
+function storedAreaDate(x){
+ if(validDate(x?.dateISO))return x.dateISO;
+ if(validDate(x?.date))return x.date;
+ const m=/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(x?.date||'');
+ const iso=m?m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'):'';
+ return validDate(iso)?iso:'';
 }
-function notes(){return back()+heading('Notas e diário')+`<form class="panel" data-form="notes"><label for="title">Título</label><input id="title" name="title" required maxlength="140" placeholder="Uma ideia..."><label for="body">Anotação</label><textarea id="body" name="body" placeholder="Escreva livremente..."></textarea><div class="actions"><button class="primary">Salvar nota</button></div></form>`+data.notes.map(x=>`<article class="panel"><div class="row"><strong class="grow">${escapeHTML(x.title)}</strong><button class="danger" data-delete="notes" data-id="${escapeHTML(x.id)}" aria-label="Excluir nota">✕</button></div><p class="hobby-note">${escapeHTML(x.body)}</p><small>${escapeHTML(x.date)}</small></article>`).join('');}
+function areaStatusRecord(record,status,old){
+ record.status=status;record.done=status==='done';
+ if(record.done){
+  record.statusBeforeDone=old?.done?(old.statusBeforeDone||'active'):areaStatus(old||{});
+  record.completedDate=old?.done?(old.completedDate||''):today();
+  if(old?.done&&old.completedISO)record.completedISO=old.completedISO;
+  else if(!old?.done)record.completedISO=localDate();
+ }else{
+  record.completedDate='';record.completedISO='';record.statusBeforeDone='';
+ }
+ return record;
+}
+function areaField(f,x){
+ const val=x?.[f.key]??'',label=`<label for="area-${f.key}">${f.label}</label>`;
+ if(f.choices){
+  const choices=val&&!f.choices.includes(val)?[...f.choices,val]:f.choices;
+  return label+`<select id="area-${f.key}" name="${f.key}"><option value="">Não informado</option>${choices.map(c=>`<option value="${escapeHTML(c)}" ${c===val?'selected':''}>${escapeHTML(c)}</option>`).join('')}</select>`;
+ }
+ const type=f.type||'text',attrs=type==='number'?`min="0" max="${f.max}" step="1" inputmode="numeric"`:type==='text'?`maxlength="160" placeholder="${escapeHTML(f.hint||'')}"`:'';
+ return label+`<input id="area-${f.key}" name="${f.key}" type="${type}" value="${escapeHTML(val)}" ${attrs}>`;
+}
+function areaForm(k,x){
+ const a=AREAS[k];if(!a)return home();
+ const status=areaStatus(x||{});
+ return back()+heading(x?'Editar '+a.singular:a.add)+`<form class="panel area-form" data-form="area-record" data-area="${k}" data-id="${safeId(x?.id)}"><label for="title">${a.name}</label><input id="title" name="title" required maxlength="140" placeholder="${escapeHTML(a.hint)}" value="${escapeHTML(x?.title||'')}"><label for="area-date">Data do registro</label><input type="date" id="area-date" name="dateISO" value="${storedAreaDate(x)||localDate()}" required>${a.track?`<label for="area-status">Situação</label><select name="status" id="area-status">${Object.entries(AREA_STATUS).map(([v,n])=>`<option value="${v}" ${status===v?'selected':''}>${n}</option>`).join('')}</select>`:''}${a.fields.map(f=>areaField(f,x)).join('')}<label for="body">${a.body} (opcional)</label><textarea id="body" name="body" placeholder="Escreva aqui...">${escapeHTML(x?.body||'')}</textarea><div class="actions"><button class="primary" type="submit">${x?'Salvar edição':'Salvar registro'}</button></div></form>`;
+}
+function areaDetails(k,x){
+ const a=AREAS[k],out=[];
+ for(const f of a.fields){
+  const val=x[f.key];if(val===undefined||val===null||val==='')continue;
+  const label=f.key==='kind'||f.key==='category'?'':f.key==='creator'?'Autor: ':f.key==='minutes'?'':f.key==='progressDetail'?'Progresso: ':f.key==='nextStep'?'Próximo: ':f.key==='targetDate'?'Prazo: ':f.key==='time'?'Horário: ':'';
+  const value=f.key==='minutes'?num(val)+' min':f.type==='date'?dateLabel(val):String(val);
+  out.push(`<span class="area-detail">${escapeHTML(label+value)}</span>`);
+ }
+ return out.join('');
+}
+function areaRow(k,x){
+ const status=areaStatus(x),a=AREAS[k],date=storedAreaDate(x);
+ return `<article class="area-record"><div class="row area-record-top">${a.track?`<input type="checkbox" data-check="${k}" data-id="${safeId(x.id)}" aria-label="${x.done?'Reabrir':'Concluir'} ${escapeHTML(x.title)}" ${x.done?'checked':''}>`:''}<div class="grow area-title"><strong class="${x.done?'area-done':''}">${escapeHTML(x.title||'Sem título')}</strong><div class="note">${escapeHTML(date?dateLabel(date):x.date||'Sem data')}${a.track?' · '+AREA_STATUS[status]:''}${a.track&&x.done&&x.completedDate?' · '+escapeHTML(x.completedDate):''}</div></div><div class="area-record-actions">${editBtn('edit-area',k+':'+x.id)}${removeBtn(k,x.id)}</div></div><div class="area-details">${areaDetails(k,x)}</div>${x.body?`<p class="note hobby-note area-record-body">${escapeHTML(x.body)}</p>`:''}</article>`;
+}
+function areaCounts(k,arr){
+ const a=AREAS[k];
+ if(a.track){
+  const done=arr.filter(x=>x.done).length,active=arr.filter(x=>!x.done&&areaStatus(x)==='active').length;
+  return `<div class="panel area-summary"><div><small>Pendentes</small><strong>${arr.length-done}</strong></div><div><small>Em andamento</small><strong>${active}</strong></div><div><small>Concluídos</small><strong>${done}</strong></div></div>`;
+ }
+ if(k==='health'||k==='food'){
+  const date=localDate(),start=shiftDay(date,-6),week=arr.filter(x=>{const day=storedAreaDate(x);return day&&day>=start&&day<=date;}),todayCount=week.filter(x=>storedAreaDate(x)===date).length;
+  return `<div class="panel area-summary"><div><small>Hoje</small><strong>${todayCount}</strong></div><div><small>Últimos 7 dias</small><strong>${week.length}</strong></div>${k==='health'?`<div><small>Minutos em 7 dias</small><strong>${week.reduce((sum,x)=>sum+Math.max(0,num(x.minutes)),0)}</strong></div>`:''}</div>`;
+ }
+ return '';
+}
+function areaPage(k){
+ const a=AREAS[k];if(!a)return home();
+ const arr=data[k]||[],sort=rows=>[...rows].sort((x,y)=>storedAreaDate(y).localeCompare(storedAreaDate(x)));
+ const group=(rows,msg)=>`<div class="panel area-list">${rows.length?sort(rows).map(x=>areaRow(k,x)).join(''):`<p class="empty">${msg}</p>`}</div>`;
+ const pending=arr.filter(x=>!x.done),completed=arr.filter(x=>x.done);
+ return back()+heading(a.title)+areaCounts(k,arr)+`<button class="primary wide area-add" data-open="new-area" data-id="${k}">+ ${a.add}</button>`+
+ (a.track?section('Pendentes',String(pending.length))+group(pending,'Nenhum registro pendente.')+section('Concluídos',String(completed.length))+group(completed,'Nenhum registro concluído.'):section('Histórico',String(arr.length))+group(arr,'Ainda não há registros.'));
+}
+function resolveAreaEdit(id){
+ const i=id.indexOf(':'),k=id.slice(0,i),recordId=id.slice(i+1);
+ if(!Object.hasOwn(AREAS,k))return home();
+ const x=data[k].find(x=>x.id===recordId);
+ return x?areaForm(k,x):areaPage(k);
+}
 const ASSET_TYPES=['FII','Ações','Renda fixa','ETF','BDR','Criptomoedas','Outros'];
 const UNIT_TYPES=new Set(['FII','Ações','ETF','BDR','Criptomoedas']);
 const MOVE_LABELS={buy:'Aporte / compra',income:'Rendimento recebido',sell:'Resgate / venda'};
@@ -386,7 +494,7 @@ function hobbyDetail(h){
  return back()+heading(escapeHTML(h.title))+`<div class="panel">${safeImage(h.image)?`<img class="hobby-hero" src="${h.image}" alt="">`:''}<div class="row between"><strong>${escapeHTML(h.experience)}</strong><small>${escapeHTML(h.assessment)}</small></div><div class="tags">${h.tags.map(k=>`<span class="tag">${STATS.find(x=>x[0]===k)[1]}</span>`).join('')}</div>${h.body?`<h3>Por que me interessei?</h3><p class="hobby-note">${escapeHTML(h.body)}</p>`:''}${h.interests?`<h3 style="margin-top:14px">O que quero aprender</h3><p class="hobby-note">${escapeHTML(h.interests)}</p>`:''}<div class="actions"><button class="secondary" data-open="edit-hobby" data-id="${escapeHTML(h.id)}">Editar ficha</button><button class="danger" data-delete="hobbies" data-id="${escapeHTML(h.id)}">Excluir hobby</button></div></div>`+practicePanel(h)+suggestionPanel(h)+section('Atividades pendentes')+group(h.activities.filter(a=>!a.done),'Nenhuma atividade pendente.')+`<form class="panel" data-form="activity" data-id="${escapeHTML(h.id)}"><label for="title">Adicionar atividade</label><input id="title" name="title" maxlength="140" required placeholder="O próximo passo..."><div class="actions"><button class="primary">Adicionar</button></div></form>`+section('Concluídos')+group(h.activities.filter(a=>a.done),'Nenhuma atividade concluída.')+`<p class="note">Novas atividades de exploração rendem 10 XP e 0,1 ponto dividido entre os atributos do hobby. Práticas para os marcos são registradas como tarefas vinculadas. Recompensas antigas continuam no histórico.</p>`;
 }
 function settings(){
- return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.8.2</p>`;
+ return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.9</p>`;
 }
 function appearance(){
  let s=data.settings;return back()+heading('Editar aplicativo')+`<div class="panel"><h3>Tema</h3><div class="theme-option" style="margin-top:12px">${[['gold','Preto e dourado'],['violet','Roxo original']].map(([k,n])=>`<button class="tile" data-theme="${k}" aria-pressed="${s.theme===k}"><span class="theme-sample ${k}"></span><strong>${n}</strong></button>`).join('')}</div></div><form class="panel" data-form="settings"><h3>Preferências</h3><label for="name">Nome (opcional)</label><input id="name" name="name" maxlength="60" value="${escapeHTML(s.name)}" placeholder="Como quer ser chamado?"><label for="accent">Cor de destaque personalizada</label><div class="row"><input id="accent" name="accent" type="color" value="${/^#[0-9a-f]{6}$/i.test(s.accent||'')?s.accent:themes[s.theme]?.accent||themes.gold.accent}"><label class="toggle"><input type="checkbox" name="customAccent" ${s.accent?'checked':''}>Usar cor personalizada</label></div><label class="toggle"><input type="checkbox" name="splash" ${s.splash?'checked':''}>Mostrar abertura ao iniciar</label><div class="actions"><button class="primary">Salvar preferências</button></div></form>`;
@@ -530,7 +638,7 @@ function homeRoutine(){
 
 let routineDay=localDate();
 let route={page:'home',id:''};
-const known=new Set(['home','menu','tasks','edit-task','practice-task','scheduled-task','routine','routine-day','calendar','routine-week','routine-plans','new-routine','edit-routine','legacy-habits','notes','progress','edit-stats','settings','appearance','new-hobby','hobby','edit-hobby','finance-in','finance-out','cards','edit-card-payment','card-form','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
+const known=new Set(['home','menu','tasks','edit-task','practice-task','scheduled-task','routine','routine-day','calendar','routine-week','routine-plans','new-routine','edit-routine','legacy-habits','new-area','edit-area','notes','progress','edit-stats','settings','appearance','new-hobby','hobby','edit-hobby','finance-in','finance-out','cards','edit-card-payment','card-form','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
 function validRoute(r){return r&&known.has(r.page)?{page:r.page,id:String(r.id||'')}:{page:'home',id:''};}
 function render(){
  const {page,id}=route;
@@ -542,11 +650,12 @@ function render(){
   case'routine':case'routine-day':output=routinePage();break;
   case'calendar':output=calendarPage();break;case'routine-week':output=weeklyPage();break;
   case'routine-plans':output=plansPage();break;case'habits':output=plansPage(true);break;
-  case'legacy-habits':output=listPage('habits','Hábitos anteriores','Adicionar registro antigo');break;
+  case'legacy-habits':output=areaPage('habits');break;
+  case'new-area':output=Object.hasOwn(AREAS,id)?areaForm(id):home();break;case'edit-area':output=resolveAreaEdit(id);break;
   case'new-routine':output=planForm(null,id);break;
   case'edit-routine':{const p=data.routinePlans.find(x=>x.id===id);output=p?planForm(p):plansPage();break;}
   case'scheduled-task':output=back()+heading('Nova tarefa programada')+taskForm(null,null,isRoutineDate(id)?id:localDate());break;
-  case'notes':output=notes();break;case'finance':output=finance();break;case'finance-in':output=financeList('in');break;case'finance-out':output=financeList('out');break;case'cards':output=cardPage();break;case'card-form':output=cardForm(data.creditCards.find(x=>x.id===id));break;case'edit-card-payment':{const r=data.cardPayments.find(x=>x.id===id);output=cardPage(r);break;}
+  case'notes':output=areaPage('notes');break;case'finance':output=finance();break;case'finance-in':output=financeList('in');break;case'finance-out':output=financeList('out');break;case'cards':output=cardPage();break;case'card-form':output=cardForm(data.creditCards.find(x=>x.id===id));break;case'edit-card-payment':{const r=data.cardPayments.find(x=>x.id===id);output=cardPage(r);break;}
   case'accounts':output=accounts();break;case'account-form':output=accountForm(data.accounts.find(x=>x.id===id));break;
   case'transfers':output=transfers();break;case'edit-transfer':output=transfers(data.transfers.find(x=>x.id===id));break;
   case'edit-finance':{const r=data.finance.find(x=>x.id===id);output=r?financeList(r.type,r):finance();break;}
@@ -555,7 +664,7 @@ function render(){
   case'investments':output=investments();break;case'new-investment':output=investmentForm();break;case'investment':output=a?investmentDetail(a):investments();break;case'edit-investment':output=a?investmentForm(a):investments();break;case'progress':output=progress();break;case'edit-stats':output=editStats();break;
   case'hobbies':output=hobbies();break;case'new-hobby':output=hobbyForm();break;case'hobby':output=h?hobbyDetail(h):hobbies();break;case'edit-hobby':output=h?hobbyForm(h):hobbies();break;
   case'settings':output=settings();break;case'appearance':output=appearance();break;
-  default:{let s=SECTIONS.find(x=>x[0]===page);output=s?listPage(s[0],s[1],'Adicionar registro'):home();}
+  default:{output=Object.hasOwn(AREAS,page)?areaPage(page):home();}
  }
  main.innerHTML=output;
  document.querySelectorAll('nav button').forEach(b=>{const active=b.dataset.open===page||(page==='appearance'&&b.dataset.open==='settings');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
@@ -698,6 +807,13 @@ document.addEventListener('change',async e=>{
   if(t.dataset.check==='tasks'){
    setTaskDone(x,t.checked);return;
   }
+  const k=t.dataset.check;
+  if(Object.hasOwn(AREAS,k)){
+   if(!!x.done===!!t.checked)return;
+   const status=t.checked?'done':x.statusBeforeDone==='planned'?'planned':'active';
+   const record=areaStatusRecord({...x},status,x);
+   setList(k,data[k].map(r=>r.id===x.id?record:r));render();return;
+  }
   x.done=t.checked;x.completedDate=x.done?today():'';save();render();return;
  }
  if(t.dataset.activity){
@@ -714,6 +830,29 @@ document.addEventListener('submit',async e=>{
  if(k==='progress'){
    if(STATS.some(([k])=>obj[k]===''||!Number.isFinite(Number(obj[k]))||num(obj[k])<0||num(obj[k])>200)){notify('Informe valores entre 0 e 200.');return;}
    if(rpgChange(()=>{const current=rewardContributions(data);STATS.forEach(([k])=>data.rpgBase.stats[k]=statRound(clamp(obj[k])-current.stats[k]));recalcRpg(data);data.progress.unshift({id:uid(),date:today(),body:obj.body,stats:{...data.currentStats}});}))backNav();return;
+ }
+ if(k==='area-record'){
+  const area=f.dataset.area;
+  if(!Object.hasOwn(AREAS,area))return;
+  const a=AREAS[area],old=data[area].find(x=>x.id===f.dataset.id),title=String(obj.title||'').trim();
+  if(!title||!validDate(obj.dateISO)||f.dataset.id&&!old){notify('Confira o título e a data.');return;}
+  let record={...old,id:old?.id||uid(),title:title.slice(0,140),body:String(obj.body||''),dateISO:obj.dateISO,date:dateLabel(obj.dateISO)};
+  for(const field of a.fields){
+   const value=String(obj[field.key]??'').trim();
+   if(field.choices&&value&&!field.choices.includes(value)&&value!==old?.[field.key]){notify('Confira '+field.label.toLowerCase()+'.');return;}
+   if(field.type==='number'&&value&&(!/^\d+$/.test(value)||Number(value)>field.max)){notify('Confira a duração.');return;}
+   if(field.type==='date'&&value&&!validDate(value)){notify('Confira o prazo.');return;}
+   if(field.type==='time'&&value&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)){notify('Confira o horário.');return;}
+   record[field.key]=field.type==='number'&&value!==''?Number(value):value.slice(0,160);
+  }
+  if(a.track){
+   if(!Object.hasOwn(AREA_STATUS,obj.status)){notify('Confira a situação.');return;}
+   record=areaStatusRecord(record,obj.status,old);
+  }
+  if(setList(area,old?data[area].map(x=>x.id===old.id?record:x):[record,...data[area]])){
+   backNav();notify('Registro salvo.');
+  }
+  return;
  }
  if(k==='routine-plan'){
   const old=data.routinePlans.find(x=>x.id===f.dataset.id),kind=old?.kind||f.dataset.kind;
@@ -827,6 +966,7 @@ document.addEventListener('submit',async e=>{
  if(k==='activity'){
    const h=data.hobbies.find(x=>x.id===f.dataset.id);if(h){h.activities.push({id:uid(),title,done:false,rewardClaimed:false});save();render();}return;
  }
+ if(Object.hasOwn(AREAS,k))return;
  if(!LISTS.includes(k)||['tasks','hobbies','progress','xpLog','finance','investments','investmentMoves','accounts','transfers','wealthHistory','routinePlans','cardPayments','creditCards'].includes(k))return;
  const record={...obj,id:uid(),title,date:today()};
  if(CHECKABLE.has(k))record.done=false;
