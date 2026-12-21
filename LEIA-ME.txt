@@ -16,3 +16,5 @@ Os dados ficam no armazenamento do navegador do aparelho. Não limpe os dados do
 Esta versão não sincroniza entre aparelhos e não possui lembretes em segundo plano.
 
 Sistema de progresso: permite atualizar oito atributos de 0 a 100, salvar registros datados, manter histórico e comparar com o registro anterior. Os valores são autoavaliações pessoais, não métricas médicas.
+
+Sistema de XP (v0.3): tarefas podem ser cadastradas com recompensa de 10, 20 ou 30 XP. Ao concluir pela primeira vez, a experiência é creditada. A cada 100 XP, sobe um nível. Reabrir/desmarcar uma tarefa não concede XP novamente. XP e histórico ficam salvos localmente.
