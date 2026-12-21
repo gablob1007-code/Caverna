@@ -1,6 +1,6 @@
 'use strict';
 const KEY='caverna-v1';
-const VERSION=7; // schema for release 0.6
+const VERSION=7; // compatible schema for releases 0.6 and 0.7
 const STATS=[['strength','Força'],['endurance','Resistência'],['agility','Agilidade'],['dexterity','Destreza'],['intellect','Intelecto'],['discipline','Disciplina']];
 const SECTIONS=[
  ['finance','Finanças','R$','Entradas, gastos e investimentos'],
@@ -38,15 +38,15 @@ function taskReward(t){
 }
 function rewardContributions(d){
  const stats=Object.fromEntries(STATS.map(([k])=>[k,0]));let xp=0;const logs=[];
- function add(r,label,date,id,legacy=false){
+ function add(r,label,date,id,legacy=false,source='',hobbyId=''){
   if(!r)return;
   xp+=Math.max(0,num(r.xp));
   STATS.forEach(([k])=>{stats[k]+=Math.round(num(r.stats?.[k])*100);});
-  if(num(r.xp)>0&&!legacy)logs.push({id,label,date,xp:num(r.xp)});
+  if(num(r.xp)>0&&!legacy)logs.push({id,label,date,xp:num(r.xp),source,hobbyId});
  }
- d.tasks.filter(t=>t.done).forEach(t=>add(t.rpgAward,t.title,t.completedDate||t.date,t.id,t.rpgAward?.legacy));
+ d.tasks.filter(t=>t.done).forEach(t=>add(t.rpgAward,t.title,t.completedDate||t.date,t.id,t.rpgAward?.legacy,'task'));
  for(const h of d.hobbies){
-   h.activities.filter(a=>a.done).forEach(a=>add(a.rpgAward,h.title+' · '+a.title,a.completedDate||h.date,a.id));
+   h.activities.filter(a=>a.done).forEach(a=>add(a.rpgAward,h.title+' · '+a.title,a.completedDate||h.date,a.id,false,'activity',h.id));
    const practices=d.tasks.filter(t=>t.done&&t.hobbyId===h.id);
    const count=Math.floor(practices.length/20);
    for(let i=1;i<=count;i++){
@@ -91,8 +91,9 @@ function practiceCount(h){return data.tasks.filter(t=>t.done&&t.hobbyId===h.id).
 function practicePanel(h){
  const n=practiceCount(h),m=n%20;
  const pending=data.tasks.filter(t=>!t.done&&t.hobbyId===h.id);
- const pendingList=pending.map(t=>`<div class="item"><input type="checkbox" data-check="tasks" data-id="${escapeHTML(t.id)}" aria-label="Concluir ${escapeHTML(t.title)}"><div class="desc"><strong>${escapeHTML(t.title)}</strong><small> ${num(t.xpReward)} XP</small></div><button class="secondary task-edit" data-open="edit-task" data-id="${escapeHTML(t.id)}">Editar</button></div>`).join('');
- return `<div class="panel"><div class="row between"><h3>Práticas do hobby</h3><strong class="rank-label">${n}</strong></div><div class="progressbar" role="progressbar" aria-label="Próximo marco de prática" aria-valuemin="0" aria-valuemax="20" aria-valuenow="${m}"><span style="width:${m*5}%"></span></div><p class="note">${m}/20 até o próximo marco · ${Math.floor(n/20)} marcos concluídos</p><p class="note">A cada 20 tarefas de prática concluídas: +50 XP, +0,5 Intelecto e +0,5 Disciplina.</p><div class="actions"><button class="primary" data-open="practice-task" data-id="${escapeHTML(h.id)}">+ Registrar prática</button></div>${pendingList?'<div class="practice-pending"><p class="note">Práticas pendentes</p>'+pendingList+'</div>':''}</div>`;
+ const completed=data.tasks.filter(t=>t.done&&t.hobbyId===h.id);
+ const pendingList=[...pending,...completed].map(t=>`<div class="item"><input type="checkbox" data-check="tasks" data-id="${escapeHTML(t.id)}" aria-label="${t.done?'Desfazer':'Concluir'} ${escapeHTML(t.title)}" ${t.done?'checked':''}><div class="desc ${t.done?'done':''}"><strong>${escapeHTML(t.title)}</strong><small> ${num(t.xpReward)} XP${t.done?' · Concluída':' · Pendente'}</small></div><button class="secondary task-edit" data-open="edit-task" data-id="${escapeHTML(t.id)}">Editar</button></div>`).join('');
+ return `<div class="panel"><div class="row between"><h3>Práticas do hobby</h3><strong class="rank-label">${n}</strong></div><div class="progressbar" role="progressbar" aria-label="Próximo marco de prática" aria-valuemin="0" aria-valuemax="20" aria-valuenow="${m}"><span style="width:${m*5}%"></span></div><p class="note">${m}/20 até o próximo marco · ${Math.floor(n/20)} marcos concluídos</p><p class="note">A cada 20 tarefas de prática concluídas: +50 XP, +0,5 Intelecto e +0,5 Disciplina.</p><div class="actions"><button class="primary" data-open="practice-task" data-id="${escapeHTML(h.id)}">+ Registrar prática</button></div>${pendingList?'<div class="practice-pending"><p class="note">Práticas registradas · desmarque para desfazer</p>'+pendingList+'</div>':''}</div>`;
 }
 function taskForm(t,hobby){
  const editing=!!t,chosen=t?.tags||hobby?.tags?.slice(0,2)||[],hobbyId=t?.hobbyId||hobby?.id||'',value=t?.xpReward||10;
@@ -152,13 +153,18 @@ function applyTheme(){
 }
 function level(){return {xp:Math.floor(data.xp),level:Math.floor(data.xp/100)+1,into:data.xp%100,next:100-data.xp%100};}
 function levelPanel(){const l=level();return `<div class="panel"><div class="row between"><div><div class="eyebrow">Nível ${l.level}</div><div class="stat">${l.xp} XP</div></div><small>${l.next} XP para<br>o próximo nível</small></div><div class="progressbar" role="progressbar" aria-label="Experiência" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${l.into}"><span style="width:${l.into}%"></span></div></div>`;}
+function radarScale(stats){
+ const peak=Math.max(0,...STATS.map(([k])=>clamp(stats[k])));
+ return [10,50,100,200].find(limit=>peak<limit)||200;
+}
 function radar(){
  const cx=180,cy=130,r=82;
  const point=(i,f)=>{let a=(i*60-90)*Math.PI/180;return [cx+Math.cos(a)*r*f,cy+Math.sin(a)*r*f];};
  const pts=(f)=>STATS.map((_,i)=>point(i,f).map(n=>n.toFixed(1)).join(',')).join(' ');
- const values=STATS.map(([k],i)=>point(i,clamp(data.currentStats[k])/200));
- const title=STATS.map(([k,n])=>n+': '+statText(clamp(data.currentStats[k]))+' · Rank '+rankOf(data.currentStats[k])).join(', ');
- return `<svg class="radar" viewBox="0 0 360 260" role="img" aria-label="${escapeHTML(title)}"><title>${escapeHTML(title)}</title>${[.25,.5,.75,1].map(f=>`<polygon class="gridline" points="${pts(f)}"/>`).join('')}${STATS.map((_,i)=>{let [x,y]=point(i,1);return `<line class="axis" x1="${cx}" y1="${cy}" x2="${x}" y2="${y}"/>`;}).join('')}<polygon class="shape" points="${values.map(p=>p.join(',')).join(' ')}"/>${values.map(([x,y])=>`<circle class="dot" cx="${x}" cy="${y}" r="3"/>`).join('')}${STATS.map(([k,n],i)=>{let [x,y]=point(i,1.23);return `<text x="${x}" y="${y-2}" text-anchor="middle">${n}<tspan x="${x}" dy="14" fill="var(--accent)">${statText(clamp(data.currentStats[k]))} · ${rankOf(data.currentStats[k])}</tspan></text>`;}).join('')}</svg>`;
+ const scale=radarScale(data.currentStats);
+ const values=STATS.map(([k],i)=>point(i,clamp(data.currentStats[k])/scale));
+ const title='Escala de 0 a '+scale+'. '+STATS.map(([k,n])=>n+': '+statText(clamp(data.currentStats[k]))+' · Rank '+rankOf(data.currentStats[k])).join(', ');
+ return `<svg class="radar" viewBox="0 0 360 260" role="img" aria-label="${escapeHTML(title)}"><title>${escapeHTML(title)}</title>${[.25,.5,.75,1].map(f=>`<polygon class="gridline" points="${pts(f)}"/>`).join('')}${STATS.map((_,i)=>{let [x,y]=point(i,1);return `<line class="axis" x1="${cx}" y1="${cy}" x2="${x}" y2="${y}"/>`;}).join('')}<polygon class="shape" points="${values.map(p=>p.join(',')).join(' ')}"/>${values.map(([x,y])=>`<circle class="dot" cx="${x}" cy="${y}" r="3"/>`).join('')}${STATS.map(([k,n],i)=>{let [x,y]=point(i,1.23);return `<text x="${x}" y="${y-2}" text-anchor="middle">${n}<tspan x="${x}" dy="14" fill="var(--accent)">${statText(clamp(data.currentStats[k]))} · ${rankOf(data.currentStats[k])}</tspan></text>`;}).join('')}</svg><div class="radar-scale"><span>Escala visual: 0–${scale}</span><small>Os pontos reais não mudam com a escala.</small></div>`;
 }
 const back=()=>'<button class="back" data-back>← Voltar</button>';
 const heading=(x)=>`<h2>${x}</h2>`;
@@ -283,7 +289,7 @@ function setList(k,items){
 }
 function progress(){
  const history=data.progress;
- return back()+heading('Ficha de personagem')+levelPanel()+`<div class="panel"><h3>Atributos</h3>${radar()}<div class="statcards">${STATS.map(([k,n])=>`<div class="statcard"><strong>${n}</strong><div class="value">${statText(clamp(data.currentStats[k]))}</div><div class="rank-label">Rank ${rankOf(data.currentStats[k])}</div><small>${clamp(data.currentStats[k])>=200?'Rank máximo':'Próximo: '+statText(nextRank(data.currentStats[k]))}</small></div>`).join('')}</div><p class="note">Indicadores pessoais, não avaliações profissionais.</p><div class="actions"><button class="secondary" data-open="edit-stats">Registrar evolução</button><button class="secondary" data-open="hobbies">Meus hobbies</button></div></div>`+section('Histórico de evolução',String(history.length))+`<div class="panel">${history.map(x=>`<div class="history"><div class="row between"><strong>${escapeHTML(x.date)}</strong><button class="danger" data-delete="progress" data-id="${escapeHTML(x.id)}" aria-label="Excluir registro">✕</button></div><small>${escapeHTML(x.body||'Registro de atributos')}</small><p class="note">${STATS.map(([k,n])=>n+': '+statText(clamp(x.stats[k]))).join(' · ')}</p></div>`).join('')||'<p class="empty">Nenhum registro ainda.</p>'}</div>`+section('Experiência registrada')+`<div class="panel">${[...rewardContributions(data).logs,...data.xpLog].slice(0,12).map(x=>`<div class="item"><div class="desc"><strong>${escapeHTML(x.label)}</strong><small>${escapeHTML(x.date)}</small></div><strong>+${num(x.xp)} XP</strong></div>`).join('')||'<p class="empty">Conclua tarefas para ganhar XP.</p>'}</div>`;
+ return back()+heading('Ficha de personagem')+levelPanel()+`<div class="panel"><h3>Atributos</h3>${radar()}<div class="statcards">${STATS.map(([k,n])=>`<div class="statcard"><strong>${n}</strong><div class="value">${statText(clamp(data.currentStats[k]))}</div><div class="rank-label">Rank ${rankOf(data.currentStats[k])}</div><small>${clamp(data.currentStats[k])>=200?'Rank máximo':'Próximo: '+statText(nextRank(data.currentStats[k]))}</small></div>`).join('')}</div><p class="note">Indicadores pessoais, não avaliações profissionais.</p><div class="actions"><button class="secondary" data-open="edit-stats">Registrar evolução</button><button class="secondary" data-open="hobbies">Meus hobbies</button></div></div>`+section('Histórico de evolução',String(history.length))+`<div class="panel">${history.map(x=>`<div class="history"><div class="row between"><strong>${escapeHTML(x.date)}</strong><button class="danger" data-delete="progress" data-id="${escapeHTML(x.id)}" aria-label="Excluir registro">✕</button></div><small>${escapeHTML(x.body||'Registro de atributos')}</small><p class="note">${STATS.map(([k,n])=>n+': '+statText(clamp(x.stats[k]))).join(' · ')}</p></div>`).join('')||'<p class="empty">Nenhum registro ainda.</p>'}</div>`+section('Experiência registrada')+`<div class="panel">${[...rewardContributions(data).logs,...data.xpLog].slice(0,12).map(x=>`<div class="item"><div class="desc"><strong>${escapeHTML(x.label)}</strong><small>${escapeHTML(x.date)}</small></div><strong>+${num(x.xp)} XP</strong>${x.source==='task'||x.source==='activity'?`<button class="secondary" data-undo="${x.source}" data-id="${escapeHTML(x.id)}" data-hobby="${escapeHTML(x.hobbyId||'')}">Desfazer</button>`:''}</div>`).join('')||'<p class="empty">Conclua tarefas para ganhar XP.</p>'}</div>`;
 }
 function editStats(){return back()+heading('Registrar evolução')+`<p class="intro">Ajuste seus atributos manualmente (0 a 200). As tarefas também atualizam os pontos automaticamente.</p><form class="panel" data-form="progress">${STATS.map(([k,n])=>`<label for="stat-${k}">${n}: <strong id="val-${k}">${statText(clamp(data.currentStats[k]))}</strong> · Rank ${rankOf(data.currentStats[k])}</label><input id="stat-${k}" type="number" inputmode="decimal" name="${k}" min="0" max="200" step="0.01" required value="${clamp(data.currentStats[k])}" data-range="${k}">`).join('')}<label for="body">Observação</label><textarea id="body" name="body" placeholder="O que mudou?"></textarea><div class="actions"><button class="primary">Salvar evolução</button></div></form>`;}
 function hobbies(){
@@ -293,13 +299,46 @@ function hobbyForm(h){
  const edit=!!h;h=h||{title:'',body:'',experience:'Iniciante',assessment:'Ainda não avaliado',tags:[],interests:''};
  return back()+heading(edit?'Editar hobby':'Novo hobby')+`<form class="panel" data-form="hobby" ${edit?'data-id="'+escapeHTML(h.id)+'"':''}><label for="title">Nome do hobby</label><input id="title" name="title" maxlength="80" required value="${escapeHTML(h.title)}" placeholder="Ex.: Forja"><label for="image">Imagem (opcional)</label>${safeImage(h.image)?`<img class="hobby-hero" src="${h.image}" alt="Imagem atual do hobby"><label class="toggle"><input type="checkbox" name="removeImage">Remover imagem atual</label>`:''}<input id="image" name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif"><p class="note">A imagem fica salva neste aparelho.</p><label for="body">Por que me interessei?</label><textarea id="body" name="body" maxlength="1800">${escapeHTML(h.body)}</textarea><label for="interests">O que quero aprender?</label><textarea id="interests" name="interests" maxlength="1200">${escapeHTML(h.interests)}</textarea><label for="experience">Experiência</label><select id="experience" name="experience">${['Iniciante','Intermediário','Avançado'].map(s=>`<option ${h.experience===s?'selected':''}>${s}</option>`).join('')}</select><label>Quais atributos esse hobby desenvolve?</label><div class="tags">${STATS.map(([k,n])=>`<label class="tag"><input type="checkbox" name="tags" value="${k}" ${h.tags.includes(k)?'checked':''}>${n}</label>`).join('')}</div><label for="assessment">Avaliação</label><select id="assessment" name="assessment">${['Ainda não avaliado','Quero continuar','Quero experimentar mais','Perdi o interesse'].map(s=>`<option ${h.assessment===s?'selected':''}>${s}</option>`).join('')}</select><div class="actions"><button class="primary">Salvar ficha</button></div></form>`;
 }
+const HOBBY_LEVELS=['Iniciante','Intermediário','Avançado'];
+const SUGGESTION_LIBRARY={
+ drone:[
+ [['controle','Conhecer os controles e os modos de voo',10,['intellect','dexterity']],['checklist','Montar um checklist de segurança e inspeção pré-voo',10,['intellect','discipline']],['planejamento','Planejar um voo em local permitido sem decolar',20,['intellect','discipline']]],
+ [['simulador','Praticar movimentos de voo no simulador ou com instrutor',20,['dexterity','discipline']],['foto','Estudar sobreposição de imagens para mapeamento aéreo',20,['intellect']],['registro','Organizar um diário de práticas de voo',10,['discipline']]],
+ [['mapa','Montar um plano de missão de mapeamento simulado',40,['intellect','discipline']],['dados','Comparar imagens aéreas e identificar limitações dos dados',40,['intellect']],['revisao','Revisar um projeto de mapeamento e documentar melhorias',40,['intellect','discipline']]]
+ ],
+ forja:[
+ [['seguranca','Estudar equipamentos de proteção e segurança na forja',10,['intellect','discipline']],['materiais','Conhecer os tipos de metais e ferramentas',10,['intellect']],['curso','Pesquisar uma oficina ou curso com instrutor',10,['intellect']]],
+ [['desenho','Desenhar um projeto simples de peça decorativa',20,['dexterity','intellect']],['processo','Estudar técnicas de acabamento e controle de temperatura',20,['intellect','discipline']]],
+ [['projeto','Planejar um projeto decorativo com orientação profissional',40,['intellect','discipline']],['portfolio','Documentar técnicas e resultados de projetos anteriores',20,['intellect','discipline']]]
+ ],
+ general:[
+ [['fundamentos','Pesquisar os fundamentos do hobby',10,[]],['seguranca','Conhecer materiais e cuidados de segurança',10,[]],['primeirapr','Planejar uma primeira experiência adequada ao meu nível',10,[]]],
+ [['tecnica','Estudar uma técnica nova e praticá-la com segurança',20,[]],['rotina','Montar uma rotina de prática compatível com meu tempo',20,[]],['avaliacao','Registrar uma prática e identificar o que melhorar',20,[]]],
+ [['projeto','Planejar um pequeno projeto pessoal relacionado ao hobby',40,[]],['revisar','Revisar meu progresso e identificar uma habilidade a desenvolver',20,[]],['portfolio','Documentar o resultado de um projeto e os aprendizados',40,[]]]
+ ]
+};
+const hobbyKey=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/\s+/g,' ');
+function hobbyTemplate(h){
+ const name=hobbyKey(h.title);
+ return /drone|vant|aeromodel|phantom|dji|aerofotogrametria/.test(name)?'drone':/forja|ferreir|metalurgia/.test(name)?'forja':'general';
+}
+function hobbySuggestions(h){
+ const key=hobbyTemplate(h);
+ const existing=data.tasks.filter(t=>t.hobbyId===h.id);
+ const titles=new Set([...existing,...h.activities].map(t=>hobbyKey(t.title)));
+ return SUGGESTION_LIBRARY[key].map((group,i)=>group.map(([id,title,xp,tags])=>({id:key+'-'+id,title,xp,tags:tags.length?tags:validTags(h.tags).slice(0,2),level:HOBBY_LEVELS[i]})).filter(t=>!existing.some(x=>x.suggestionId===t.id)&&!titles.has(hobbyKey(t.title))));
+}
+function suggestionPanel(h){
+ const groups=hobbySuggestions(h),active=Math.max(0,HOBBY_LEVELS.indexOf(h.experience));
+ return `<div class="panel"><h3>Tarefas sugeridas</h3><p class="note">Escolha o que quer praticar. As sugestões funcionam offline e só rendem XP após a conclusão.</p>${groups.map((group,i)=>`<details class="suggestion-group" ${i===active?'open':''}><summary>${HOBBY_LEVELS[i]} · ${group.length} disponíveis</summary>${group.map(t=>`<div class="item"><div class="desc"><strong>${escapeHTML(t.title)}</strong><p class="note">${t.xp} XP${t.tags.length?' · '+t.tags.map(k=>STATS.find(x=>x[0]===k)[1]).join(' / '):''}</p></div><button class="secondary" data-suggest="${t.id}" data-hobby="${escapeHTML(h.id)}">Adicionar</button></div>`).join('')||'<p class="note">Todas as sugestões deste nível já foram adicionadas.</p>'}</details>`).join('')}</div>`;
+}
 function hobbyDetail(h){
  const item=(a)=>`<div class="item"><input type="checkbox" aria-label="Concluir ${escapeHTML(a.title)}" data-activity="${escapeHTML(a.id)}" data-hobby="${escapeHTML(h.id)}" ${a.done?'checked':''}><div class="desc ${a.done?'done':''}"><strong>${escapeHTML(a.title)}</strong>${a.completedDate?`<small>${escapeHTML(a.completedDate)}</small>`:''}</div><button class="danger" data-remove-activity="${escapeHTML(a.id)}" data-hobby="${escapeHTML(h.id)}" aria-label="Excluir atividade">✕</button></div>`;
  const group=(a,s)=>`<div class="panel">${a.map(item).join('')||'<p class="empty">'+s+'</p>'}</div>`;
- return back()+heading(escapeHTML(h.title))+`<div class="panel">${safeImage(h.image)?`<img class="hobby-hero" src="${h.image}" alt="">`:''}<div class="row between"><strong>${escapeHTML(h.experience)}</strong><small>${escapeHTML(h.assessment)}</small></div><div class="tags">${h.tags.map(k=>`<span class="tag">${STATS.find(x=>x[0]===k)[1]}</span>`).join('')}</div>${h.body?`<h3>Por que me interessei?</h3><p class="hobby-note">${escapeHTML(h.body)}</p>`:''}${h.interests?`<h3 style="margin-top:14px">O que quero aprender</h3><p class="hobby-note">${escapeHTML(h.interests)}</p>`:''}<div class="actions"><button class="secondary" data-open="edit-hobby" data-id="${escapeHTML(h.id)}">Editar ficha</button><button class="danger" data-delete="hobbies" data-id="${escapeHTML(h.id)}">Excluir hobby</button></div></div>`+practicePanel(h)+section('Atividades pendentes')+group(h.activities.filter(a=>!a.done),'Nenhuma atividade pendente.')+`<form class="panel" data-form="activity" data-id="${escapeHTML(h.id)}"><label for="title">Adicionar atividade</label><input id="title" name="title" maxlength="140" required placeholder="O próximo passo..."><div class="actions"><button class="primary">Adicionar</button></div></form>`+section('Concluídos')+group(h.activities.filter(a=>a.done),'Nenhuma atividade concluída.')+`<p class="note">Novas atividades de exploração rendem 10 XP e 0,1 ponto dividido entre os atributos do hobby. Práticas para os marcos são registradas como tarefas vinculadas. Recompensas antigas continuam no histórico.</p>`;
+ return back()+heading(escapeHTML(h.title))+`<div class="panel">${safeImage(h.image)?`<img class="hobby-hero" src="${h.image}" alt="">`:''}<div class="row between"><strong>${escapeHTML(h.experience)}</strong><small>${escapeHTML(h.assessment)}</small></div><div class="tags">${h.tags.map(k=>`<span class="tag">${STATS.find(x=>x[0]===k)[1]}</span>`).join('')}</div>${h.body?`<h3>Por que me interessei?</h3><p class="hobby-note">${escapeHTML(h.body)}</p>`:''}${h.interests?`<h3 style="margin-top:14px">O que quero aprender</h3><p class="hobby-note">${escapeHTML(h.interests)}</p>`:''}<div class="actions"><button class="secondary" data-open="edit-hobby" data-id="${escapeHTML(h.id)}">Editar ficha</button><button class="danger" data-delete="hobbies" data-id="${escapeHTML(h.id)}">Excluir hobby</button></div></div>`+practicePanel(h)+suggestionPanel(h)+section('Atividades pendentes')+group(h.activities.filter(a=>!a.done),'Nenhuma atividade pendente.')+`<form class="panel" data-form="activity" data-id="${escapeHTML(h.id)}"><label for="title">Adicionar atividade</label><input id="title" name="title" maxlength="140" required placeholder="O próximo passo..."><div class="actions"><button class="primary">Adicionar</button></div></form>`+section('Concluídos')+group(h.activities.filter(a=>a.done),'Nenhuma atividade concluída.')+`<p class="note">Novas atividades de exploração rendem 10 XP e 0,1 ponto dividido entre os atributos do hobby. Práticas para os marcos são registradas como tarefas vinculadas. Recompensas antigas continuam no histórico.</p>`;
 }
 function settings(){
- return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.6</p>`;
+ return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.7</p>`;
 }
 function appearance(){
  let s=data.settings;return back()+heading('Editar aplicativo')+`<div class="panel"><h3>Tema</h3><div class="theme-option" style="margin-top:12px">${[['gold','Preto e dourado'],['violet','Roxo original']].map(([k,n])=>`<button class="tile" data-theme="${k}" aria-pressed="${s.theme===k}"><span class="theme-sample ${k}"></span><strong>${n}</strong></button>`).join('')}</div></div><form class="panel" data-form="settings"><h3>Preferências</h3><label for="name">Nome (opcional)</label><input id="name" name="name" maxlength="60" value="${escapeHTML(s.name)}" placeholder="Como quer ser chamado?"><label for="accent">Cor de destaque personalizada</label><div class="row"><input id="accent" name="accent" type="color" value="${/^#[0-9a-f]{6}$/i.test(s.accent||'')?s.accent:themes[s.theme]?.accent||themes.gold.accent}"><label class="toggle"><input type="checkbox" name="customAccent" ${s.accent?'checked':''}>Usar cor personalizada</label></div><label class="toggle"><input type="checkbox" name="splash" ${s.splash?'checked':''}>Mostrar abertura ao iniciar</label><div class="actions"><button class="primary">Salvar preferências</button></div></form>`;
@@ -352,8 +391,32 @@ async function readPicture(file){
  canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
  return canvas.toDataURL('image/webp',.78);
 }
+function setTaskDone(x,done){
+ if(!!x.done===done)return;
+ const before=data.xp;
+ if(rpgChange(()=>{x.done=done;x.completedDate=done?today():'';if(done&&!x.rpgAward)x.rpgAward=taskReward(x);if(!done&&x.rpgAward&&!x.rpgAward.legacy)delete x.rpgAward;})){
+  const delta=data.xp-before;if(delta)notify((delta>0?'+':'')+delta+' XP');
+ }
+}
+function setActivityDone(h,a,done){
+ if(!!a.done===done)return;
+ rpgChange(()=>{a.done=done;a.completedDate=done?today():'';if(done&&!a.legacyPaid&&!a.rpgAward)a.rpgAward={xp:10,stats:splitPoints(h.tags,10)};if(!done)delete a.rpgAward;});
+}
 document.addEventListener('click',e=>{
  const t=e.target.closest('button');if(!t)return;
+ if(t.dataset.suggest){
+  const h=data.hobbies.find(x=>x.id===t.dataset.hobby),suggestion=h&&hobbySuggestions(h).flat().find(x=>x.id===t.dataset.suggest);
+  if(suggestion&&rpgChange(()=>data.tasks.unshift({id:uid(),title:suggestion.title,body:'',tags:suggestion.tags,xpReward:suggestion.xp,hobbyId:h.id,suggestionId:suggestion.id,date:today(),done:false})))notify('Sugestão adicionada às práticas.');
+  return;
+ }
+ if(t.dataset.undo){
+  const task=t.dataset.undo==='task'&&data.tasks.find(x=>x.id===t.dataset.id&&x.done);
+  const h=t.dataset.undo==='activity'&&data.hobbies.find(x=>x.id===t.dataset.hobby);
+  const a=h&&h.activities.find(x=>x.id===t.dataset.id&&x.done);
+  if((task||a)&&confirm('Desfazer conclusão e retirar a recompensa correspondente?')){
+   if(task)setTaskDone(task,false);else setActivityDone(h,a,false);
+  }return;
+ }
  if(t.dataset.open){go(t.dataset.open,t.dataset.id||'');return;}
  if(t.hasAttribute('data-back')){backNav();return;}
  if(t.dataset.theme){data.settings.theme=t.dataset.theme;data.settings.accent='';save();applyTheme();render();return;}
@@ -408,18 +471,13 @@ document.addEventListener('change',async e=>{
  if(t.dataset.check&&CHECKABLE.has(t.dataset.check)){
   const x=data[t.dataset.check].find(a=>a.id===t.dataset.id);if(!x)return;
   if(t.dataset.check==='tasks'){
-   if(!!x.done===t.checked)return;
-   const before=data.xp;
-   if(rpgChange(()=>{x.done=t.checked;x.completedDate=x.done?today():'';if(x.done&&!x.rpgAward)x.rpgAward=taskReward(x);if(!x.done&&x.rpgAward&&!x.rpgAward.legacy)delete x.rpgAward;})){
-    const delta=data.xp-before;if(delta)notify((delta>0?'+':'')+delta+' XP');
-   }return;
+   setTaskDone(x,t.checked);return;
   }
   x.done=t.checked;x.completedDate=x.done?today():'';save();render();return;
  }
  if(t.dataset.activity){
   const h=data.hobbies.find(x=>x.id===t.dataset.hobby);const a=h?.activities.find(x=>x.id===t.dataset.activity);if(!a)return;
-  if(!!a.done===t.checked)return;
-  rpgChange(()=>{a.done=t.checked;a.completedDate=a.done?today():'';if(a.done&&!a.legacyPaid&&!a.rpgAward)a.rpgAward={xp:10,stats:splitPoints(h.tags,10)};if(!a.done)delete a.rpgAward;});
+  setActivityDone(h,a,t.checked);
  }
 });
 document.addEventListener('submit',async e=>{

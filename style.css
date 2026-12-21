@@ -35,3 +35,5 @@ label:not(.tag):not(.toggle){display:block;color:var(--muted);font-size:12px;fon
 .task-edit{padding:7px 9px;font-size:12px;flex-shrink:0}
 @media(max-width:360px){.task-edit{font-size:11px;padding:6px}}
 .practice-pending{margin-top:16px;border-top:1px solid var(--line);padding-top:10px}
+
+.radar-scale{display:flex;flex-wrap:wrap;gap:3px 10px;align-items:center;justify-content:center;margin:0 0 10px;color:var(--accent);font-size:12px;font-weight:600;text-align:center}.radar-scale small{color:var(--muted);font-weight:400;font-size:10px}.suggestion-group{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}.suggestion-group summary{cursor:pointer;color:var(--accent);font-size:13px;font-weight:600;padding:6px 0}.suggestion-group .item:last-child{border-bottom:0}.suggestion-group .secondary{flex-shrink:0}
