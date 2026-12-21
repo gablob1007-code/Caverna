@@ -1,6 +1,6 @@
 'use strict';
 const KEY='caverna-v1';
-const VERSION=7; // compatible schema for releases 0.6 and 0.7
+const VERSION=8; // routine and calendar
 const STATS=[['strength','Força'],['endurance','Resistência'],['agility','Agilidade'],['dexterity','Destreza'],['intellect','Intelecto'],['discipline','Disciplina']];
 const SECTIONS=[
  ['finance','Finanças','R$','Entradas, gastos e investimentos'],
@@ -12,10 +12,11 @@ const SECTIONS=[
  ['projects','Projetos pessoais','⌘','Ideias e próximos passos'],
  ['goals','Metas','◎','Objetivos de longo prazo'],
  ['hobbies','Hobbies','◇','Explore novos interesses'],
- ['habits','Hábitos','✓','Rotinas e acompanhamento']
+ ['habits','Hábitos','✓','Hábitos recorrentes'],
+ ['routine','Rotina','▦','Calendário e planejamento']
 ];
 const CHECKABLE=new Set(['tasks','goals','books','media','study','projects','habits']);
-const LISTS=['tasks','notes','goals','finance','books','media','habits','study','projects','health','food','progress','xpLog','hobbies','investments','investmentMoves','accounts','transfers','wealthHistory'];
+const LISTS=['tasks','notes','goals','finance','books','media','habits','study','projects','health','food','progress','xpLog','hobbies','investments','investmentMoves','accounts','transfers','wealthHistory','routinePlans'];
 const main=document.getElementById('main');
 const escapeHTML=(s='')=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=(x)=>Number.isFinite(Number(x))?Number(x):0;
@@ -95,21 +96,21 @@ function practicePanel(h){
  const pendingList=[...pending,...completed].map(t=>`<div class="item"><input type="checkbox" data-check="tasks" data-id="${escapeHTML(t.id)}" aria-label="${t.done?'Desfazer':'Concluir'} ${escapeHTML(t.title)}" ${t.done?'checked':''}><div class="desc ${t.done?'done':''}"><strong>${escapeHTML(t.title)}</strong><small> ${num(t.xpReward)} XP${t.done?' · Concluída':' · Pendente'}</small></div><button class="secondary task-edit" data-open="edit-task" data-id="${escapeHTML(t.id)}">Editar</button></div>`).join('');
  return `<div class="panel"><div class="row between"><h3>Práticas do hobby</h3><strong class="rank-label">${n}</strong></div><div class="progressbar" role="progressbar" aria-label="Próximo marco de prática" aria-valuemin="0" aria-valuemax="20" aria-valuenow="${m}"><span style="width:${m*5}%"></span></div><p class="note">${m}/20 até o próximo marco · ${Math.floor(n/20)} marcos concluídos</p><p class="note">A cada 20 tarefas de prática concluídas: +50 XP, +0,5 Intelecto e +0,5 Disciplina.</p><div class="actions"><button class="primary" data-open="practice-task" data-id="${escapeHTML(h.id)}">+ Registrar prática</button></div>${pendingList?'<div class="practice-pending"><p class="note">Práticas registradas · desmarque para desfazer</p>'+pendingList+'</div>':''}</div>`;
 }
-function taskForm(t,hobby){
+function taskForm(t,hobby,scheduledDate=''){
  const editing=!!t,chosen=t?.tags||hobby?.tags?.slice(0,2)||[],hobbyId=t?.hobbyId||hobby?.id||'',value=t?.xpReward||10;
  const options=[...DIFFICULTIES];if(value===30)options.push(['30','Difícil (recompensa antiga)',30,40]);
- return `<form class="panel" data-form="task-rpg" data-id="${escapeHTML(t?.id||'')}"><label for="title">Descrição</label><input id="title" name="title" maxlength="140" required value="${escapeHTML(t?.title||(hobby?'Praticar '+hobby.title:''))}" placeholder="Ex.: Estudar 30 minutos"><label for="body">Observações (opcional)</label><textarea id="body" name="body" maxlength="1000">${escapeHTML(t?.body||'')}</textarea><label for="xpReward">Dificuldade</label><select id="xpReward" name="xpReward">${options.map(([v,n,x,p])=>`<option value="${v}" ${num(v)===num(value)?'selected':''}>${n} · ${x} XP · ${statText(p/100)} ponto</option>`).join('')}</select><label>Quais atributos a tarefa desenvolve? (até 2)</label><div class="tags">${STATS.map(([k,n])=>`<label class="tag"><input type="checkbox" name="tags" value="${k}" data-task-tag ${chosen.includes(k)?'checked':''}>${n}</label>`).join('')}</div><p class="note">Com dois atributos, os pontos são divididos igualmente. Sem atributo selecionado, a tarefa gera apenas XP.</p>${data.hobbies.length?`<label for="hobbyId">Prática de hobby (opcional)</label><select id="hobbyId" name="hobbyId"><option value="">Nenhum</option>${data.hobbies.map(h=>`<option value="${escapeHTML(h.id)}" ${hobbyId===h.id?'selected':''}>${escapeHTML(h.title)}</option>`).join('')}</select>`:''}<div class="actions"><button class="primary" type="submit">${editing?'Salvar tarefa':'Adicionar tarefa'}</button></div></form>`;
+ return `<form class="panel" data-form="task-rpg" data-id="${escapeHTML(t?.id||'')}"><label for="title">Descrição</label><input id="title" name="title" maxlength="140" required value="${escapeHTML(t?.title||(hobby?'Praticar '+hobby.title:''))}" placeholder="Ex.: Estudar 30 minutos"><label for="body">Observações (opcional)</label><textarea id="body" name="body" maxlength="1000">${escapeHTML(t?.body||'')}</textarea><label for="dueDate">Data programada (opcional)</label><input id="dueDate" name="dueDate" type="date" min="1900-01-01" max="2100-12-31" value="${escapeHTML(t?.dueDate||scheduledDate)}"><label for="xpReward">Dificuldade</label><select id="xpReward" name="xpReward">${options.map(([v,n,x,p])=>`<option value="${v}" ${num(v)===num(value)?'selected':''}>${n} · ${x} XP · ${statText(p/100)} ponto</option>`).join('')}</select><label>Quais atributos a tarefa desenvolve? (até 2)</label><div class="tags">${STATS.map(([k,n])=>`<label class="tag"><input type="checkbox" name="tags" value="${k}" data-task-tag ${chosen.includes(k)?'checked':''}>${n}</label>`).join('')}</div><p class="note">Com dois atributos, os pontos são divididos igualmente. Sem atributo selecionado, a tarefa gera apenas XP.</p>${data.hobbies.length?`<label for="hobbyId">Prática de hobby (opcional)</label><select id="hobbyId" name="hobbyId"><option value="">Nenhum</option>${data.hobbies.map(h=>`<option value="${escapeHTML(h.id)}" ${hobbyId===h.id?'selected':''}>${escapeHTML(h.title)}</option>`).join('')}</select>`:''}<div class="actions"><button class="primary" type="submit">${editing?'Salvar tarefa':'Adicionar tarefa'}</button></div></form>`;
 }
 function taskPage(){
  const row=t=>{
   const tags=validTags(t.tags).map(k=>STATS.find(x=>x[0]===k)[1]);
   const h=data.hobbies.find(x=>x.id===t.hobbyId);
   const p=taskReward(t);
-  return `<div class="item"><input type="checkbox" aria-label="Concluir ${escapeHTML(t.title)}" data-check="tasks" data-id="${escapeHTML(t.id)}" ${t.done?'checked':''}><div class="desc ${t.done?'done':''}"><strong>${escapeHTML(t.title)}</strong>${t.body?`<p class="note hobby-note">${escapeHTML(t.body)}</p>`:''}<p class="note">${p.xp} XP${tags.length?' · '+tags.map((n,i)=>n+' +'+statText(Object.values(p.stats)[i]||0)).join(' · '):''}${h?' · '+escapeHTML(h.title):''}</p>${t.completedDate&&t.done?`<small>Concluída em ${escapeHTML(t.completedDate)}</small>`:''}</div><button class="secondary task-edit" data-open="edit-task" data-id="${escapeHTML(t.id)}" aria-label="Editar tarefa">Editar</button><button class="danger" data-delete="tasks" data-id="${escapeHTML(t.id)}" aria-label="Excluir tarefa">✕</button></div>`;
+  return `<div class="item"><input type="checkbox" aria-label="Concluir ${escapeHTML(t.title)}" data-check="tasks" data-id="${escapeHTML(t.id)}" ${t.done?'checked':''}><div class="desc ${t.done?'done':''}"><strong>${escapeHTML(t.title)}</strong>${t.body?`<p class="note hobby-note">${escapeHTML(t.body)}</p>`:''}<p class="note">${p.xp} XP${tags.length?' · '+tags.map((n,i)=>n+' +'+statText(Object.values(p.stats)[i]||0)).join(' · '):''}${h?' · '+escapeHTML(h.title):''}${t.dueDate?' · '+dayLabel(t.dueDate):''}</p>${t.completedDate&&t.done?`<small>Concluída em ${escapeHTML(t.completedDate)}</small>`:''}</div><button class="secondary task-edit" data-open="edit-task" data-id="${escapeHTML(t.id)}" aria-label="Editar tarefa">Editar</button><button class="danger" data-delete="tasks" data-id="${escapeHTML(t.id)}" aria-label="Excluir tarefa">✕</button></div>`;
  };
  const group=(a,msg)=>`<div class="panel">${a.map(row).join('')||'<p class="empty">'+msg+'</p>'}</div>`;
- const pending=data.tasks.filter(t=>!t.done),done=data.tasks.filter(t=>t.done);
- return back()+heading('Tarefas')+taskForm()+section('Pendentes',String(pending.length))+group(pending,'Nenhuma tarefa pendente.')+section('Concluídos',String(done.length))+group(done,'Nenhuma tarefa concluída.');
+ const pending=data.tasks.filter(t=>!t.done&&!t.routineId),done=data.tasks.filter(t=>t.done&&!t.routineId);
+ return back()+heading('Tarefas')+`<div class="actions"><button class="secondary" data-open="routine">Minha rotina e calendário</button><button class="secondary" data-open="new-routine" data-id="task">+ Recorrente</button></div>`+taskForm()+section('Pendentes',String(pending.length))+group(pending,'Nenhuma tarefa pendente.')+section('Concluídos',String(done.length))+group(done,'Nenhuma tarefa concluída.');
 }
 
 const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
@@ -131,6 +132,7 @@ function normalize(saved={}){
  // Old records have no account attribution. Preserve them as history, not cash movements.
  d.finance=d.finance.map(x=>({...x,accountId:x.accountId||'',category:x.category||'Outros'}));
  d.investmentMoves=d.investmentMoves.map(x=>({...x,accountId:x.accountId||'',destination:x.destination||(x.accountId?'account':'historical')}));
+ d.routinePlans=d.routinePlans.map(p=>({...p,tags:validTags(p.tags).slice(0,2)}));
  d.xp=Math.max(0,num(d.xp));initializeRpg(d,saved);d.schemaVersion=VERSION;return d;
 }
 let data, loadError=false;
@@ -173,8 +175,8 @@ const tile=([id,n,ic,d])=>`<button class="tile" data-open="${id}"><span class="g
 function home(){
  const name=data.settings.name.trim();
  return `<section class="hero"><h2>${name?'Bem-vindo, '+escapeHTML(name)+'.':'Bem-vindo à Caverna.'}</h2><p>Disciplina. Evolução. Liberdade.</p></section>
- <div class="dashboard"><div class="panel"><div class="row between"><h3>Minha evolução</h3><button class="secondary" data-open="progress">Ficha →</button></div>${radar()}<small>Atributos pessoais · Rank F a S</small></div><div>${levelPanel()}<div class="grid"><button class="tile" data-open="tasks"><div class="stat">${data.tasks.filter(x=>!x.done).length}</div><small>Tarefas pendentes</small></button><button class="tile" data-open="hobbies"><div class="stat">${data.hobbies.length}</div><small>Hobbies</small></button></div></div></div>
- ${section('Acesso rápido')}<div class="grid area-grid">${SECTIONS.filter(s=>['study','projects','hobbies','health','finance','books'].includes(s[0])).map(tile).join('')}</div><div class="actions"><button class="secondary wide" data-open="menu">Ver todas as áreas →</button></div>`;
+ <div class="dashboard"><div class="panel"><div class="row between"><h3>Minha evolução</h3><button class="secondary" data-open="progress">Ficha →</button></div>${radar()}<small>Atributos pessoais · Rank F a S</small></div><div>${levelPanel()}<div class="grid"><button class="tile" data-open="tasks"><div class="stat">${data.tasks.filter(x=>!x.done&&!x.routineId).length}</div><small>Tarefas pendentes</small></button><button class="tile" data-open="hobbies"><div class="stat">${data.hobbies.length}</div><small>Hobbies</small></button></div></div></div>
+ ${homeRoutine()}${section('Acesso rápido')}<div class="grid area-grid">${SECTIONS.filter(s=>['study','projects','hobbies','health','finance','books'].includes(s[0])).map(tile).join('')}</div><div class="actions"><button class="secondary wide" data-open="menu">Ver todas as áreas →</button></div>`;
 }
 function menu(){return back()+heading('Meu espaço')+`<p class="intro">Todas as áreas do seu espaço pessoal.</p><button class="tile wide" data-open="progress"><span class="glyph">◇</span><strong>Ficha de personagem</strong><small>Nível, atributos e evolução</small></button>`+section('Minhas áreas')+`<div class="grid area-grid">${SECTIONS.map(tile).join('')}</div>`;}
 function listPage(id,title,placeholder){
@@ -338,13 +340,143 @@ function hobbyDetail(h){
  return back()+heading(escapeHTML(h.title))+`<div class="panel">${safeImage(h.image)?`<img class="hobby-hero" src="${h.image}" alt="">`:''}<div class="row between"><strong>${escapeHTML(h.experience)}</strong><small>${escapeHTML(h.assessment)}</small></div><div class="tags">${h.tags.map(k=>`<span class="tag">${STATS.find(x=>x[0]===k)[1]}</span>`).join('')}</div>${h.body?`<h3>Por que me interessei?</h3><p class="hobby-note">${escapeHTML(h.body)}</p>`:''}${h.interests?`<h3 style="margin-top:14px">O que quero aprender</h3><p class="hobby-note">${escapeHTML(h.interests)}</p>`:''}<div class="actions"><button class="secondary" data-open="edit-hobby" data-id="${escapeHTML(h.id)}">Editar ficha</button><button class="danger" data-delete="hobbies" data-id="${escapeHTML(h.id)}">Excluir hobby</button></div></div>`+practicePanel(h)+suggestionPanel(h)+section('Atividades pendentes')+group(h.activities.filter(a=>!a.done),'Nenhuma atividade pendente.')+`<form class="panel" data-form="activity" data-id="${escapeHTML(h.id)}"><label for="title">Adicionar atividade</label><input id="title" name="title" maxlength="140" required placeholder="O próximo passo..."><div class="actions"><button class="primary">Adicionar</button></div></form>`+section('Concluídos')+group(h.activities.filter(a=>a.done),'Nenhuma atividade concluída.')+`<p class="note">Novas atividades de exploração rendem 10 XP e 0,1 ponto dividido entre os atributos do hobby. Práticas para os marcos são registradas como tarefas vinculadas. Recompensas antigas continuam no histórico.</p>`;
 }
 function settings(){
- return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.7</p>`;
+ return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.8</p>`;
 }
 function appearance(){
  let s=data.settings;return back()+heading('Editar aplicativo')+`<div class="panel"><h3>Tema</h3><div class="theme-option" style="margin-top:12px">${[['gold','Preto e dourado'],['violet','Roxo original']].map(([k,n])=>`<button class="tile" data-theme="${k}" aria-pressed="${s.theme===k}"><span class="theme-sample ${k}"></span><strong>${n}</strong></button>`).join('')}</div></div><form class="panel" data-form="settings"><h3>Preferências</h3><label for="name">Nome (opcional)</label><input id="name" name="name" maxlength="60" value="${escapeHTML(s.name)}" placeholder="Como quer ser chamado?"><label for="accent">Cor de destaque personalizada</label><div class="row"><input id="accent" name="accent" type="color" value="${/^#[0-9a-f]{6}$/i.test(s.accent||'')?s.accent:themes[s.theme]?.accent||themes.gold.accent}"><label class="toggle"><input type="checkbox" name="customAccent" ${s.accent?'checked':''}>Usar cor personalizada</label></div><label class="toggle"><input type="checkbox" name="splash" ${s.splash?'checked':''}>Mostrar abertura ao iniciar</label><div class="actions"><button class="primary">Salvar preferências</button></div></form>`;
 }
+// Rotina: datas locais do usuário, cálculo de calendário em UTC para evitar efeitos de fuso.
+const FREQ_LABELS={daily:'Diária',weekly:'Semanal',monthly:'Mensal'};
+const DAY_MS=86400000;
+const SHORT_WEEK=['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'];
+const MONTH_NAMES=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+function isRoutineDate(v){return validDate(v)&&v>='1900-01-01'&&v<='2100-12-31';}
+const utcDate=s=>new Date(s+'T00:00:00Z');
+const isoDate=d=>d.toISOString().slice(0,10);
+const daysBetween=(a,b)=>Math.round((utcDate(b)-utcDate(a))/DAY_MS);
+const shiftDay=(s,n)=>isoDate(new Date(utcDate(s).getTime()+n*DAY_MS));
+const mondayOf=s=>shiftDay(s,-((utcDate(s).getUTCDay()+6)%7));
+const monthFirst=s=>s.slice(0,7)+'-01';
+function shiftMonth(s,n){const d=utcDate(monthFirst(s));d.setUTCMonth(d.getUTCMonth()+n);return isoDate(d);}
+function dayInMonth(month,day){
+ const d=utcDate(monthFirst(month)),end=new Date(d.getTime());end.setUTCMonth(end.getUTCMonth()+1,0);
+ d.setUTCDate(Math.min(day,end.getUTCDate()));return isoDate(d);
+}
+function localCompletion(x){if(isRoutineDate(x.completedISO))return x.completedISO;const s=x.completedDate||'';if(isRoutineDate(s))return s;const m=String(s).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);if(!m)return '';const iso=m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');return isRoutineDate(iso)?iso:'';}
+function planOn(p,day){
+ if(!isRoutineDate(day)||!isRoutineDate(p.startDate)||day<p.startDate||(p.endDate&&day>p.endDate))return false;
+ if(p.frequency==='daily')return true;
+ if(p.frequency==='weekly')return daysBetween(p.startDate,day)%7===0;
+ return p.frequency==='monthly'&&day===dayInMonth(day,Number(p.startDate.slice(-2)));
+}
+function previousOccurrence(p,day){
+ if(!isRoutineDate(p.startDate)||!isRoutineDate(day))return '';
+ if(p.endDate&&day>p.endDate)day=p.endDate;
+ if(day<p.startDate)return '';
+ if(p.frequency==='daily')return day;
+ if(p.frequency==='weekly')return shiftDay(day,-daysBetween(p.startDate,day)%7);
+ if(p.frequency==='monthly'){
+  const wanted=Number(p.startDate.slice(-2));
+  let v=dayInMonth(day,wanted);
+  if(v>day)v=dayInMonth(shiftMonth(day,-1),wanted);
+  return v>=p.startDate?v:'';
+ }
+ return '';
+}
+function routineIndex(d=data){const map=new Map();d.tasks.forEach(t=>{if(t.routineId&&isRoutineDate(t.dueDate))map.set(t.routineId+'|'+t.dueDate,t);});return map;}
+function habitStreak(p,todayISO=localDate(),d=data,index=routineIndex(d)){
+ let n=0,day=previousOccurrence(p,todayISO);
+ if(day===todayISO&&!index.get(p.id+'|'+day)?.done)day=previousOccurrence(p,shiftDay(day,-1));
+ while(day&&index.get(p.id+'|'+day)?.done){n++;day=previousOccurrence(p,shiftDay(day,-1));}
+ return n;
+}
+function agendaFor(day,d=data,index=routineIndex(d)){
+ const rows=d.routinePlans.filter(p=>planOn(p,day)).map(p=>({plan:p,task:index.get(p.id+'|'+day),date:day}));
+ for(const t of d.tasks)if(!t.routineId&&t.dueDate===day)rows.push({task:t,date:day});
+ return rows;
+}
+const agendaDone=row=>!!row.task?.done;
+function dayLabel(s){return dateLabel(s);}
+function monthLabel(s){const d=utcDate(s);return MONTH_NAMES[d.getUTCMonth()]+' '+d.getUTCFullYear();}
+function dayTitle(s){const d=utcDate(s);return SHORT_WEEK[(d.getUTCDay()+6)%7]+', '+dayLabel(s);}
+function weekDays(s){const start=mondayOf(s);return Array.from({length:7},(_,i)=>shiftDay(start,i));}
+function weeklyStats(day,d=data,todayISO=localDate()){
+ const index=routineIndex(d),days=weekDays(day),start=days[0],end=days[6];
+ const dayStats=days.map(date=>{const rows=agendaFor(date,d,index);return {date,total:rows.length,done:rows.filter(agendaDone).length};});
+ const eligible=dayStats.filter(x=>x.date<=todayISO);
+ const due=eligible.reduce((s,x)=>s+x.total,0),done=eligible.reduce((s,x)=>s+x.done,0);
+ const total=dayStats.reduce((s,x)=>s+x.total,0);
+ const completed=d.tasks.filter(t=>t.done&&localCompletion(t)>=start&&localCompletion(t)<=end);
+ const activities=d.hobbies.flatMap(h=>h.activities).filter(a=>a.done&&localCompletion(a)>=start&&localCompletion(a)<=end);
+ return {start,end,days:dayStats,total,due,done,rate:due?Math.round(100*done/due):null,completed:completed.length,xp:completed.reduce((s,t)=>s+num(t.rpgAward?.xp),0)+activities.reduce((s,a)=>s+num(a.rpgAward?.xp),0),missed:dayStats.filter(x=>x.date<todayISO).reduce((s,x)=>s+x.total-x.done,0)};
+}
+function routineRow(row){
+ const {plan:p,task:t,date}=row,done=agendaDone(row),item=t||p,kind=p?(p.kind==='habit'?'Hábito':'Recorrente'):'Tarefa';
+ const attrs=validTags(item.tags).map(k=>STATS.find(x=>x[0]===k)[1]).join(' / ');
+ const desc=kind+' · '+num(item.xpReward||10)+' XP'+(attrs?' · '+attrs:'');
+ return `<div class="item routine-item"><input type="checkbox" aria-label="${done?'Desfazer':'Concluir'} ${escapeHTML(item.title)}" ${p?'data-routine-check="'+escapeHTML(p.id)+'" data-date="'+date+'"':'data-check="tasks" data-id="'+escapeHTML(t.id)+'"'} ${done?'checked':''} ${!done&&p&&date>localDate()?'disabled':''}><div class="desc ${done?'done':''}"><strong>${escapeHTML(item.title)}</strong>${item.body?`<p class="note hobby-note">${escapeHTML(item.body)}</p>`:''}<p class="note">${escapeHTML(desc)}</p></div><button class="secondary task-edit" data-open="${p?'edit-routine':'edit-task'}" data-id="${escapeHTML(p?.id||t.id)}">Editar</button></div>`;
+}
+function agendaPanel(day){
+ const all=agendaFor(day),pending=all.filter(x=>!agendaDone(x)),done=all.filter(agendaDone);
+ const group=(rows,empty)=>rows.map(routineRow).join('')||'<p class="empty">'+empty+'</p>';
+ return section(day===localDate()?'Hoje · '+dayLabel(day):dayTitle(day),all.length?done.length+'/'+all.length:'')+`<div class="panel agenda-panel"><h3>Pendentes</h3>${group(pending,'Nenhuma atividade pendente.')}${day>localDate()&&pending.some(x=>x.plan)?'<p class="note">Atividades recorrentes podem ser concluídas no dia programado ou depois.</p>':''}</div><div class="panel agenda-panel"><h3>Concluídos</h3>${group(done,'Nenhuma atividade concluída.')}</div><div class="actions"><button class="primary" data-open="scheduled-task" data-id="${day}">+ Tarefa para este dia</button><button class="secondary" data-open="new-routine" data-id="task">+ Tarefa recorrente</button><button class="secondary" data-open="new-routine" data-id="habit">+ Hábito</button></div>`;
+}
+function dayButton(date,selected,rows,short=false){
+ const done=rows.filter(agendaDone).length;
+ const label=dayTitle(date)+(rows.length?' · '+done+' de '+rows.length+' concluídos':' · Sem atividades');
+ return `<button class="routine-day ${date===selected?'selected':''} ${date===localDate()?'today':''}" data-routine-day="${date}" aria-label="${label}" aria-pressed="${date===selected}">${short?'<small>'+SHORT_WEEK[(utcDate(date).getUTCDay()+6)%7]+'</small>':''}<strong>${Number(date.slice(-2))}</strong><span class="day-mark ${rows.length&&done===rows.length?'complete':''}">${rows.length?done+'/'+rows.length:'·'}</span></button>`;
+}
+function routineDateControls(day,step=7){
+ return `<div class="row between routine-date-controls"><button class="secondary" data-routine-shift="-${step}" aria-label="Período anterior">‹</button><label class="sr-only" for="routine-date">Ir para a data</label><input id="routine-date" type="date" min="1900-01-01" max="2100-12-31" data-routine-date value="${day}"><button class="secondary" data-routine-shift="${step}" aria-label="Próximo período">›</button><button class="secondary" data-routine-day="${localDate()}">Hoje</button></div>`;
+}
+function routinePage(){
+ const day=routineDay,idx=routineIndex(),days=weekDays(day),stats=weeklyStats(day);
+ return back()+heading('Minha rotina')+`<div class="actions"><button class="secondary" data-open="calendar">Calendário</button><button class="secondary" data-open="routine-week">Resumo semanal</button><button class="secondary" data-open="routine-plans">Minhas recorrências</button></div><div class="panel">${routineDateControls(day)}<div class="week-strip">${days.map(d=>dayButton(d,day,agendaFor(d,data,idx),true)).join('')}</div><p class="note">Semana: ${stats.done} de ${stats.due} concluídas até hoje · ${stats.total} planejadas</p></div>`+agendaPanel(day);
+}
+function calendarPage(){
+ const day=routineDay,first=monthFirst(day),start=mondayOf(first),next=shiftMonth(first,1),idx=routineIndex();
+ const cells=[];for(let d=start;d<next||cells.length%7!==0;d=shiftDay(d,1)){cells.push(d);}
+ return back()+heading('Calendário')+`<div class="panel"><div class="row between calendar-header"><button class="secondary" data-routine-month="-1" aria-label="Mês anterior">‹</button><strong>${monthLabel(day)}</strong><button class="secondary" data-routine-month="1" aria-label="Próximo mês">›</button></div><div class="calendar-grid">${SHORT_WEEK.map(s=>'<small class="calendar-weekday">'+s+'</small>').join('')}${cells.map(d=>d>=first&&d<next?dayButton(d,day,agendaFor(d,data,idx)):'<span class="calendar-blank"></span>').join('')}</div><div class="actions"><button class="secondary" data-routine-day="${localDate()}">Hoje</button><button class="secondary" data-open="routine-week">Resumo semanal</button></div></div>`+agendaPanel(day);
+}
+function weeklyPage(){
+ const s=weeklyStats(routineDay);
+ return back()+heading('Resumo semanal')+`<div class="panel">${routineDateControls(routineDay)}<h3>${dayLabel(s.start)} — ${dayLabel(s.end)}</h3><div class="routine-summary"><div><small>Concluídas até hoje</small><div class="stat">${s.done}/${s.due}</div></div><div><small>Aproveitamento</small><div class="stat">${s.rate===null?'—':s.rate+'%'}</div></div><div><small>Planejadas na semana</small><div class="stat">${s.total}</div></div><div><small>Não cumpridas em dias passados</small><div class="stat">${s.missed}</div></div></div><div class="progressbar" role="progressbar" aria-label="Aproveitamento semanal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${s.rate||0}"><span style="width:${s.rate||0}%"></span></div><p class="note">O aproveitamento considera apenas atividades com data até hoje; não penaliza dias futuros.</p></div><div class="panel"><h3>Semana por dia</h3>${s.days.map(d=>`<button class="weekly-row" data-open="routine-day" data-id="${d.date}"><div><strong>${dayTitle(d.date)}</strong><small>${d.date>localDate()?'Planejado':d.total?'Concluídas':'Sem atividades'}</small></div><div class="week-bar"><span style="width:${d.total?100*d.done/d.total:0}%"></span></div><strong>${d.done}/${d.total}</strong></button>`).join('')}</div><div class="panel"><h3>Evolução na semana</h3><div class="routine-summary"><div><small>Tarefas concluídas nessa semana</small><div class="stat">${s.completed}</div></div><div><small>XP de tarefas e atividades</small><div class="stat">+${s.xp}</div></div></div><p class="note">XP pelas conclusões realizadas nesta semana, sem incluir bônus de marcos de hobbies.</p></div>`;
+}
+function planForm(p,kind='task'){
+ const type=p?.kind||(kind==='habit'?'habit':'task'),locked=!!p&&(p.startDate<localDate()||data.tasks.some(t=>t.routineId===p.id));
+ const ended=!!p?.endDate;
+ const freq=p?.frequency||'daily',value=p?.xpReward||10,start=p?.startDate||routineDay;
+ return back()+heading(p?'Editar recorrência':type==='habit'?'Novo hábito':'Nova tarefa recorrente')+`<form class="panel" data-form="routine-plan" data-id="${escapeHTML(p?.id||'')}" data-kind="${type}"><label for="title">Nome</label><input id="title" name="title" maxlength="140" required placeholder="${type==='habit'?'Ex.: Ler 15 minutos':'Ex.: Estudar drones'}" value="${escapeHTML(p?.title||'')}"><label for="body">Observações (opcional)</label><textarea id="body" name="body" maxlength="1000">${escapeHTML(p?.body||'')}</textarea><label for="frequency">Frequência</label><select id="frequency" name="frequency" ${locked||ended?'disabled':''}>${Object.entries(FREQ_LABELS).map(([v,n])=>`<option value="${v}" ${v===freq?'selected':''}>${n}</option>`).join('')}</select><label for="startDate">Data de início</label><input id="startDate" name="startDate" type="date" min="1900-01-01" max="2100-12-31" value="${start}" required ${locked||ended?'disabled':''}><p class="note">${locked||ended?'O período já começou. Encerre esta rotina e crie outra para mudar a frequência.':'Semanal: repete no dia da semana escolhido. Mensal: repete no mesmo dia, ou no último dia de meses mais curtos.'}</p><label for="xpReward">Dificuldade por conclusão</label><select id="xpReward" name="xpReward">${DIFFICULTIES.map(([v,n,x,pts])=>`<option value="${v}" ${x===value?'selected':''}>${n} · ${x} XP · ${statText(pts/100)} ponto</option>`).join('')}</select><label>Atributos (até 2)</label><div class="tags">${STATS.map(([k,n])=>`<label class="tag"><input type="checkbox" name="tags" value="${k}" data-task-tag ${p?.tags?.includes(k)?'checked':''}>${n}</label>`).join('')}</div><p class="note">Cada dia programado vale uma conclusão. Alterações nas recompensas não mudam conclusões registradas anteriormente.</p><div class="actions"><button class="primary" type="submit">Salvar ${type==='habit'?'hábito':'recorrência'}</button></div></form>`+(p&&!ended?`<div class="panel"><h3>Encerrar recorrência</h3><p class="note">A rotina termina ao final de hoje. O histórico e o XP já conquistado ficam preservados.</p><button class="danger" data-end-routine="${escapeHTML(p.id)}">Encerrar</button></div>`:ended?`<p class="note">Encerrada em ${dayLabel(p.endDate)}.</p>`:'');
+}
+function planCard(p){
+ const n=p.kind==='habit'?habitStreak(p):0;
+ return `<div class="panel routine-plan-card"><div class="row between"><div class="grow"><strong>${escapeHTML(p.title)}</strong><p class="note">${FREQ_LABELS[p.frequency]||'—'} · ${p.kind==='habit'?'Hábito':'Tarefa'} · ${num(p.xpReward)} XP</p></div><button class="secondary task-edit" data-open="edit-routine" data-id="${escapeHTML(p.id)}">Editar</button></div>${!p.endDate&&p.kind==='habit'?`<div class="streak"><strong>${n}</strong><small> ${n===1?'dia programado cumprido':'dias programados cumpridos'} em sequência</small></div>`:''}<p class="note">Início: ${dayLabel(p.startDate)}${p.endDate?' · Encerrada: '+dayLabel(p.endDate):''}</p></div>`;
+}
+function plansPage(habitsOnly=false){
+ const arr=data.routinePlans.filter(p=>!habitsOnly||p.kind==='habit');
+ const active=arr.filter(p=>!p.endDate),archived=arr.filter(p=>p.endDate);
+ return back()+heading(habitsOnly?'Hábitos':'Minhas recorrências')+`<div class="actions"><button class="primary" data-open="new-routine" data-id="habit">+ Hábito</button>${habitsOnly?'':'<button class="secondary" data-open="new-routine" data-id="task">+ Tarefa recorrente</button>'}<button class="secondary" data-open="routine">Ver rotina</button></div>`+section('Ativos',String(active.length))+(active.map(planCard).join('')||'<div class="panel empty">Nenhum registro ativo.</div>')+section('Encerrados',String(archived.length))+(archived.map(planCard).join('')||'<div class="panel empty">Nenhuma recorrência encerrada.</div>')+(habitsOnly&&data.habits.length?`<div class="panel"><h3>Hábitos de versões anteriores</h3><p class="note">Seus registros anteriores continuam disponíveis. Crie uma nova rotina para acompanhar frequência e XP.</p><button class="secondary" data-open="legacy-habits">Ver registros anteriores</button></div>`:'');
+}
+function setRoutineDone(id,day,done){
+ const p=data.routinePlans.find(x=>x.id===id);
+ if(!p||!isRoutineDate(day)||!planOn(p,day))return;
+ if(done&&day>localDate()){notify('Esta prática está programada para uma data futura.');render();return;}
+ const existing=routineIndex().get(id+'|'+day);
+ if(existing){setTaskDone(existing,done);return;}
+ if(!done)return;
+ const newTask={id:uid(),routineId:p.id,routineKind:p.kind,dueDate:day,title:p.title,body:p.body||'',tags:[...p.tags],xpReward:p.xpReward,hobbyId:'',date:today(),done:true,completedDate:today(),completedISO:localDate()};
+ newTask.rpgAward=taskReward(newTask);
+ const before=data.xp;
+ if(rpgChange(()=>data.tasks.unshift(newTask)))notify('+'+(data.xp-before)+' XP');
+}
+function homeRoutine(){
+ const day=localDate(),rows=agendaFor(day),done=rows.filter(agendaDone).length;
+ return `<div class="panel home-routine"><div class="row between"><div><h3>Minha rotina</h3><p class="note">${rows.length?done+' de '+rows.length+' atividades concluídas hoje':'Nenhuma atividade programada para hoje'}</p></div><button class="secondary" data-open="routine">Abrir →</button></div>${rows.length?`<div class="progressbar" role="progressbar" aria-label="Rotina de hoje" aria-valuemin="0" aria-valuemax="${rows.length}" aria-valuenow="${done}"><span style="width:${100*done/rows.length}%"></span></div>`:''}</div>`;
+}
+
+let routineDay=localDate();
 let route={page:'home',id:''};
-const known=new Set(['home','menu','tasks','edit-task','practice-task','notes','progress','edit-stats','settings','appearance','new-hobby','hobby','edit-hobby','finance-in','finance-out','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
+const known=new Set(['home','menu','tasks','edit-task','practice-task','scheduled-task','routine','routine-day','calendar','routine-week','routine-plans','new-routine','edit-routine','legacy-habits','notes','progress','edit-stats','settings','appearance','new-hobby','hobby','edit-hobby','finance-in','finance-out','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
 function validRoute(r){return r&&known.has(r.page)?{page:r.page,id:String(r.id||'')}:{page:'home',id:''};}
 function render(){
  const {page,id}=route;
@@ -352,7 +484,14 @@ function render(){
  const a=data.investments.find(x=>x.id===id);
  let output;
  switch(page){
-  case'home':output=home();break;case'menu':output=menu();break;case'tasks':output=taskPage();break;case'edit-task':{const t=data.tasks.find(x=>x.id===id);output=t?back()+heading('Editar tarefa')+taskForm(t):taskPage();break;}case'practice-task':output=h?back()+heading('Registrar prática')+taskForm(null,h):taskPage();break;
+  case'home':output=home();break;case'menu':output=menu();break;case'tasks':output=taskPage();break;case'edit-task':{const t=data.tasks.find(x=>x.id===id);output=t&&!t.routineId?back()+heading('Editar tarefa')+taskForm(t):t?.routineId?planForm(data.routinePlans.find(x=>x.id===t.routineId)):taskPage();break;}case'practice-task':output=h?back()+heading('Registrar prática')+taskForm(null,h):taskPage();break;
+  case'routine':case'routine-day':output=routinePage();break;
+  case'calendar':output=calendarPage();break;case'routine-week':output=weeklyPage();break;
+  case'routine-plans':output=plansPage();break;case'habits':output=plansPage(true);break;
+  case'legacy-habits':output=listPage('habits','Hábitos anteriores','Adicionar registro antigo');break;
+  case'new-routine':output=planForm(null,id);break;
+  case'edit-routine':{const p=data.routinePlans.find(x=>x.id===id);output=p?planForm(p):plansPage();break;}
+  case'scheduled-task':output=back()+heading('Nova tarefa programada')+taskForm(null,null,isRoutineDate(id)?id:localDate());break;
   case'notes':output=notes();break;case'finance':output=finance();break;case'finance-in':output=financeList('in');break;case'finance-out':output=financeList('out');break;
   case'accounts':output=accounts();break;case'account-form':output=accountForm(data.accounts.find(x=>x.id===id));break;
   case'transfers':output=transfers();break;case'edit-transfer':output=transfers(data.transfers.find(x=>x.id===id));break;
@@ -368,6 +507,7 @@ function render(){
  document.querySelectorAll('nav button').forEach(b=>{const active=b.dataset.open===page||(page==='appearance'&&b.dataset.open==='settings');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
 }
 function go(page,id=''){
+ if(page==='routine-day'&&isRoutineDate(id)){routineDay=id;page='routine';id='';}
  const next=validRoute({page,id});
  if(next.page===route.page&&next.id===route.id)return;
  if(next.page==='home'){
@@ -393,17 +533,27 @@ async function readPicture(file){
 }
 function setTaskDone(x,done){
  if(!!x.done===done)return;
+ if(done&&x.routineId&&x.dueDate>localDate()){notify('Esta prática está programada para uma data futura.');render();return;}
  const before=data.xp;
- if(rpgChange(()=>{x.done=done;x.completedDate=done?today():'';if(done&&!x.rpgAward)x.rpgAward=taskReward(x);if(!done&&x.rpgAward&&!x.rpgAward.legacy)delete x.rpgAward;})){
+ if(rpgChange(()=>{x.done=done;x.completedDate=done?today():'';x.completedISO=done?localDate():'';if(done&&!x.rpgAward)x.rpgAward=taskReward(x);if(!done&&x.rpgAward&&!x.rpgAward.legacy)delete x.rpgAward;})){
   const delta=data.xp-before;if(delta)notify((delta>0?'+':'')+delta+' XP');
  }
 }
 function setActivityDone(h,a,done){
  if(!!a.done===done)return;
- rpgChange(()=>{a.done=done;a.completedDate=done?today():'';if(done&&!a.legacyPaid&&!a.rpgAward)a.rpgAward={xp:10,stats:splitPoints(h.tags,10)};if(!done)delete a.rpgAward;});
+ rpgChange(()=>{a.done=done;a.completedDate=done?today():'';a.completedISO=done?localDate():'';if(done&&!a.legacyPaid&&!a.rpgAward)a.rpgAward={xp:10,stats:splitPoints(h.tags,10)};if(!done)delete a.rpgAward;});
 }
 document.addEventListener('click',e=>{
  const t=e.target.closest('button');if(!t)return;
+ if(t.dataset.routineDay){if(isRoutineDate(t.dataset.routineDay)){routineDay=t.dataset.routineDay;render();}return;}
+ if(t.dataset.routineShift){const day=shiftDay(routineDay,Number(t.dataset.routineShift));if(isRoutineDate(day)){routineDay=day;render();}return;}
+ if(t.dataset.routineMonth){const day=shiftMonth(routineDay,Number(t.dataset.routineMonth));if(isRoutineDate(day)){routineDay=day;render();}return;}
+ if(t.dataset.endRoutine){
+  const p=data.routinePlans.find(x=>x.id===t.dataset.endRoutine&&!x.endDate);
+  if(p&&confirm('Encerrar ao final de hoje? O histórico e as recompensas serão mantidos.')){
+   if(rpgChange(()=>{p.endDate=localDate();}))backNav();
+  }return;
+ }
  if(t.dataset.suggest){
   const h=data.hobbies.find(x=>x.id===t.dataset.hobby),suggestion=h&&hobbySuggestions(h).flat().find(x=>x.id===t.dataset.suggest);
   if(suggestion&&rpgChange(()=>data.tasks.unshift({id:uid(),title:suggestion.title,body:'',tags:suggestion.tags,xpReward:suggestion.xp,hobbyId:h.id,suggestionId:suggestion.id,date:today(),done:false})))notify('Sugestão adicionada às práticas.');
@@ -429,6 +579,7 @@ document.addEventListener('click',e=>{
    const a=data.investments.find(x=>x.id===m.assetId);
    if(a&&UNIT_TYPES.has(a.type)&&movementTotals(data.investmentMoves.filter(x=>x.assetId===a.id&&x.id!==id)).quantity<0){notify('Esta exclusão deixaria a quantidade negativa. Remova as vendas relacionadas primeiro.');return;}
   }
+  if(k==='tasks'&&data.tasks.find(x=>x.id===id)?.routineId){notify('Desmarque a atividade na rotina para desfazer a conclusão.');return;}
   if(k==='tasks'){if(confirm('Excluir tarefa? A recompensa da conclusão será retirada.'))rpgChange(()=>{data.tasks=data.tasks.filter(x=>x.id!==id);});return;}
   if(k==='hobbies'&&data.tasks.some(x=>x.hobbyId===id)){notify('Desvincule as tarefas de prática antes de excluir este hobby.');return;}
   if(k==='hobbies'){if(confirm('Excluir hobby e suas atividades?')){if(rpgChange(()=>{data.hobbies=data.hobbies.filter(x=>x.id!==id);}))backNav();}return;}
@@ -453,6 +604,8 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{if(e.target.dataset.range)document.getElementById('val-'+e.target.dataset.range).textContent=statText(e.target.value);});
 document.addEventListener('change',async e=>{
  const t=e.target;
+ if(t.dataset.routineCheck){setRoutineDone(t.dataset.routineCheck,t.dataset.date,t.checked);return;}
+ if(t.hasAttribute?.('data-routine-date')){if(isRoutineDate(t.value)){routineDay=t.value;render();}return;}
  if(t.hasAttribute?.('data-task-tag')){
   const tags=t.closest('form').querySelectorAll('[data-task-tag]:checked');
   if(tags.length>2){t.checked=false;notify('Escolha no máximo dois atributos.');}return;
@@ -490,17 +643,29 @@ document.addEventListener('submit',async e=>{
    if(STATS.some(([k])=>obj[k]===''||!Number.isFinite(Number(obj[k]))||num(obj[k])<0||num(obj[k])>200)){notify('Informe valores entre 0 e 200.');return;}
    if(rpgChange(()=>{const current=rewardContributions(data);STATS.forEach(([k])=>data.rpgBase.stats[k]=statRound(clamp(obj[k])-current.stats[k]));recalcRpg(data);data.progress.unshift({id:uid(),date:today(),body:obj.body,stats:{...data.currentStats}});}))backNav();return;
  }
+ if(k==='routine-plan'){
+  const old=data.routinePlans.find(x=>x.id===f.dataset.id),kind=old?.kind||f.dataset.kind;
+  if(f.dataset.id&&!old){notify('Recorrência não encontrada.');return;}
+  const locked=!!old&&(old.startDate<localDate()||data.tasks.some(t=>t.routineId===old.id)||!!old.endDate);
+  const frequency=locked?old.frequency:obj.frequency,startDate=locked?old.startDate:obj.startDate;
+  const title=String(obj.title||'').trim(),tags=validTags(fd.getAll('tags')),value=Number(obj.xpReward);
+  if(!title||!['habit','task'].includes(kind)||!Object.hasOwn(FREQ_LABELS,frequency)||!isRoutineDate(startDate)||tags.length>2||![10,20,40].includes(value)){notify('Confira nome, frequência, data, dificuldade e atributos.');return;}
+  const record={...old,id:old?.id||uid(),title:title.slice(0,140),body:String(obj.body||'').slice(0,1000),kind,frequency,startDate,xpReward:value,tags,endDate:old?.endDate||''};
+  if(rpgChange(()=>{data.routinePlans=old?data.routinePlans.map(x=>x.id===old.id?record:x):[record,...data.routinePlans];})){notify('Recorrência salva.');backNav();}return;
+ }
  if(k==='task-rpg'){
    const title=String(obj.title||'').trim(),tags=validTags(fd.getAll('tags')),old=data.tasks.find(x=>x.id===f.dataset.id),value=Number(obj.xpReward);
+   if(old?.routineId){notify('Edite a recorrência pela rotina.');return;}
+   if(obj.dueDate&&!isRoutineDate(obj.dueDate)){notify('Confira a data programada.');return;}
    if(!title||tags.length>2||(![10,20,40].includes(value)&&!(old?.xpReward===30&&value===30))){notify('Confira descrição, dificuldade e atributos.');return;}
    const hobbyId=data.hobbies.some(h=>h.id===obj.hobbyId)?obj.hobbyId:'';
-   const record={...old,id:old?.id||uid(),title:title.slice(0,140),body:String(obj.body||'').slice(0,1000),tags,xpReward:value,hobbyId,date:old?.date||today(),done:!!old?.done};
+   const record={...old,id:old?.id||uid(),title:title.slice(0,140),body:String(obj.body||'').slice(0,1000),tags,xpReward:value,hobbyId,date:old?.date||today(),dueDate:obj.dueDate||'',done:!!old?.done};
    if(record.done){
     const same=old&&value===num(old.xpReward)&&JSON.stringify(tags)===JSON.stringify(old.tags||[]);
     record.rpgAward=same&&old.rpgAward?old.rpgAward:taskReward(record);
    }else if(!old?.rpgAward?.legacy||value!==num(old.xpReward)||JSON.stringify(tags)!==JSON.stringify(old.tags||[])){delete record.rpgAward;}
    if(rpgChange(()=>{data.tasks=old?data.tasks.map(t=>t.id===old.id?record:t):[record,...data.tasks];})){
-    if(old||route.page==='practice-task')backNav();notify('Tarefa salva.');
+    if(old||route.page==='practice-task'||route.page==='scheduled-task')backNav();notify('Tarefa salva.');
    }return;
  }
  const validNonnegative=v=>v!==''&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=999999999.99&&Math.abs(Number(v)*100-cents(v))<.0001;
@@ -572,7 +737,7 @@ document.addEventListener('submit',async e=>{
  if(k==='activity'){
    const h=data.hobbies.find(x=>x.id===f.dataset.id);if(h){h.activities.push({id:uid(),title,done:false,rewardClaimed:false});save();render();}return;
  }
- if(!LISTS.includes(k)||['tasks','hobbies','progress','xpLog','finance','investments','investmentMoves','accounts','transfers','wealthHistory'].includes(k))return;
+ if(!LISTS.includes(k)||['tasks','hobbies','progress','xpLog','finance','investments','investmentMoves','accounts','transfers','wealthHistory','routinePlans'].includes(k))return;
  const record={...obj,id:uid(),title,date:today()};
  if(CHECKABLE.has(k))record.done=false;
  if(k==='tasks'){record.xpReward=[10,20,30].includes(Number(obj.xpReward))?Number(obj.xpReward):10;record.xpClaimed=false;}
