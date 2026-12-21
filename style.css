@@ -26,3 +26,6 @@ label:not(.tag):not(.toggle){display:block;color:var(--muted);font-size:12px;fon
 .fin-amount{font-size:13px;text-align:right;max-width:38%;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #quantity-field[hidden]{display:none!important}
 @media(min-width:650px){.investment-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Contas e patrimônio */
+.fin-balance .fin-summary{border-top:1px solid var(--line);padding-top:13px;margin-top:13px}.fin-edit{font-size:12px;padding:7px 10px}.wealth-entry{padding:12px 0;border-bottom:1px solid var(--line)}.wealth-entry:last-child{border-bottom:0}.wealth-entry .actions{justify-content:flex-end;margin-top:3px}#move-account[hidden]{display:none!important}.history strong{overflow-wrap:anywhere}.history .row{flex-wrap:wrap}.fin-nav .tile{min-width:0}

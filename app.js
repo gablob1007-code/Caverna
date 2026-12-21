@@ -1,6 +1,6 @@
 'use strict';
 const KEY='caverna-v1';
-const VERSION=5;
+const VERSION=6; // schema for release 0.5.1
 const STATS=[['strength','Força'],['endurance','Resistência'],['agility','Agilidade'],['dexterity','Destreza'],['intellect','Intelecto'],['discipline','Disciplina']];
 const SECTIONS=[
  ['finance','Finanças','R$','Entradas, gastos e investimentos'],
@@ -15,7 +15,7 @@ const SECTIONS=[
  ['habits','Hábitos','✓','Rotinas e acompanhamento']
 ];
 const CHECKABLE=new Set(['tasks','goals','books','media','study','projects','habits']);
-const LISTS=['tasks','notes','goals','finance','books','media','habits','study','projects','health','food','progress','xpLog','hobbies','investments','investmentMoves'];
+const LISTS=['tasks','notes','goals','finance','books','media','habits','study','projects','health','food','progress','xpLog','hobbies','investments','investmentMoves','accounts','transfers','wealthHistory'];
 const main=document.getElementById('main');
 const escapeHTML=(s='')=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=(x)=>Number.isFinite(Number(x))?Number(x):0;
@@ -36,6 +36,9 @@ function normalize(saved={}){
  d.currentStats=normalizeStats(saved.currentStats||{});
  d.progress=d.progress.map(x=>({...x,stats:normalizeStats(x.stats||{})}));
  d.hobbies=d.hobbies.map(h=>({...h,tags:Array.isArray(h.tags)?h.tags.filter(k=>STATS.some(([s])=>s===k)):[],activities:Array.isArray(h.activities)?h.activities.filter(a=>a&&typeof a==='object').map(a=>({...a,id:String(a.id||uid())})):[]}));
+ // Old records have no account attribution. Preserve them as history, not cash movements.
+ d.finance=d.finance.map(x=>({...x,accountId:x.accountId||'',category:x.category||'Outros'}));
+ d.investmentMoves=d.investmentMoves.map(x=>({...x,accountId:x.accountId||'',destination:x.destination||(x.accountId?'account':'historical')}));
  d.xp=Math.max(0,num(d.xp));d.schemaVersion=VERSION;return d;
 }
 let data, loadError=false;
@@ -101,40 +104,86 @@ function validDate(v){return typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&
 function movementTotals(items){
  return {buy:totalMoney(items.filter(x=>x.kind==='buy')),sell:totalMoney(items.filter(x=>x.kind==='sell')),income:totalMoney(items.filter(x=>x.kind==='income')),quantity:units(items.reduce((s,x)=>s+(x.kind==='buy'?num(x.quantity):x.kind==='sell'?-num(x.quantity):0),0))};
 }
+const accountName=id=>data.accounts.find(x=>x.id===id)?.title||'Histórico / sem conta';
+const safeId=id=>escapeHTML(id||'');
+const ownCategories={in:['Salário','Renda extra','Presente','Outros'],out:['Alimentação','Transporte','Saúde','Moradia','Lazer','Educação','Contas','Outros']};
+const options=(arr,val)=>arr.map(x=>`<option ${x===val?'selected':''}>${escapeHTML(x)}</option>`).join('');
+const accountField=(name='accountId',label='Conta',val='',historical=false)=>`<label for="${name}">${label}</label><select name="${name}" id="${name}" required><option value="" ${!val?'selected':''}>${historical?'Sem conta (histórico)':'Selecione uma conta'}</option>${data.accounts.map(a=>`<option value="${safeId(a.id)}" ${val===a.id?'selected':''}>${escapeHTML(a.title)}</option>`).join('')}</select>`.replace(historical?' required':'__never__','');
+const cashEffect=x=>x.destination==='account'?(x.kind==='buy'?-cents(x.amount):cents(x.amount)):0;
+function balance(a){
+ let v=cents(a.opening);
+ for(const x of data.finance)if(x.accountId===a.id)v+=(x.type==='in'?1:-1)*cents(x.amount);
+ for(const x of data.transfers){if(x.from===a.id)v-=cents(x.amount);if(x.to===a.id)v+=cents(x.amount);}
+ for(const x of data.investmentMoves)if(x.accountId===a.id)v+=cashEffect(x);
+ return v/100;
+}
+function assetLedger(a){
+ return data.investmentMoves.filter(x=>x.assetId===a.id).reduce((v,x)=>v+(x.kind==='buy'?cents(x.amount):x.kind==='sell'?-cents(x.amount):x.destination==='retained'?cents(x.amount):0),0)/100;
+}
+const assetValue=a=>(cents(assetLedger(a))+cents(a.adjustment))/100;
 function financeSummary(){
- const incoming=totalMoney(data.finance.filter(x=>x.type==='in'));
- const outgoing=totalMoney(data.finance.filter(x=>x.type!=='in'));
+ const incoming=totalMoney(data.finance.filter(x=>x.type==='in')),outgoing=totalMoney(data.finance.filter(x=>x.type!=='in'));
  const m=movementTotals(data.investmentMoves);
- return {incoming,outgoing,...m,cash:(cents(incoming)-cents(outgoing)-cents(m.buy)+cents(m.sell)+cents(m.income))/100};
+ const cash=data.accounts.reduce((v,a)=>v+cents(balance(a)),0)/100;
+ const invested=data.investments.reduce((v,a)=>v+cents(assetValue(a)),0)/100;
+ const third=data.accounts.concat(data.investments).reduce((v,a)=>v+cents(a.thirdParty),0)/100;
+ return {incoming,outgoing,...m,cash,invested,third,own:(cents(cash)+cents(invested)-cents(third))/100};
 }
 const finValue=(label,value,cls='')=>`<div class="fin-value"><small>${label}</small><strong class="${cls}">${money(value)}</strong></div>`;
+const editBtn=(page,id)=>`<button class="secondary fin-edit" data-open="${page}" data-id="${safeId(id)}">Editar</button>`;
+const removeBtn=(k,id)=>`<button class="danger" data-delete="${k}" data-id="${safeId(id)}" aria-label="Excluir">✕</button>`;
+const valueField=(name,label,value=0)=>`<label for="${name}">${label}</label><input id="${name}" name="${name}" type="number" step=".01" min="0" max="999999999.99" inputmode="decimal" required value="${num(value).toFixed(2)}">`;
+const summaryTile=(name,page,body)=>`<button class="tile wide" data-open="${page}"><strong>${name}</strong><small>${body}</small></button>`;
 function finance(){
- const s=financeSummary();
- return back()+heading('Finanças')+`<div class="panel fin-balance"><small>Saldo de caixa registrado</small><div class="stat">${money(s.cash)}</div><p class="note">Entradas − gastos − aportes + resgates e rendimentos. Não representa necessariamente seu saldo bancário.</p></div>
- <div class="grid fin-nav"><button class="tile fin-tile" data-open="finance-in"><span class="glyph">↗</span><strong>Entradas</strong><span class="fin-total fin-positive">${money(s.incoming)}</span><small>Registrar e consultar</small></button><button class="tile fin-tile" data-open="finance-out"><span class="glyph">↘</span><strong>Gastos</strong><span class="fin-total fin-negative">${money(s.outgoing)}</span><small>Registrar e consultar</small></button></div>
- <button class="tile fin-invest-tile wide" data-open="investments"><div class="row"><span class="glyph">◇</span><div class="grow"><strong>Investimentos</strong><small>${data.investments.length} ${data.investments.length===1?'ativo cadastrado':'ativos cadastrados'}</small></div><span class="fin-arrow" aria-hidden="true">→</span></div><div class="fin-summary">${finValue('Aportes registrados',s.buy)}${finValue('Rendimentos recebidos',s.income,'fin-positive')}</div></button>
- <p class="note">Registre compras e rendimentos de investimentos somente na carteira para não contar o mesmo dinheiro duas vezes.</p>`;
+ const s=financeSummary(),old=data.finance.some(x=>!x.accountId)||data.investmentMoves.some(x=>x.destination==='historical');
+ return back()+heading('Finanças')+`<div class="panel fin-balance"><small>Saldo disponível em contas cadastradas</small><div class="stat">${money(s.cash)}</div><div class="fin-summary">${finValue('Investimentos (valor registrado)',s.invested)}${finValue('Patrimônio próprio registrado',s.own)}${finValue('Dinheiro de terceiros',s.third)}${finValue('Total sob controle',s.cash+s.invested)}</div></div>
+ ${old?'<div class="panel"><strong>Seus registros anteriores foram mantidos.</strong><p class="note">Eles não alteram as contas automaticamente. Cadastre os saldos que possui hoje e confira o valor das aplicações. Vincule um registro antigo a uma conta apenas se não estiver incluído no saldo inicial.</p></div>':''}
+ <button class="tile wide" data-open="accounts"><div class="row between"><div><strong>Minhas contas</strong><small>${data.accounts.length} cadastradas · bancos e dinheiro</small></div><span class="fin-arrow">→</span></div></button>
+ <div class="grid fin-nav" style="margin-top:10px"><button class="tile fin-tile" data-open="finance-in"><span class="glyph">↗</span><strong>Entradas</strong><span class="fin-total fin-positive">${money(s.incoming)}</span><small>Histórico</small></button><button class="tile fin-tile" data-open="finance-out"><span class="glyph">↘</span><strong>Gastos</strong><span class="fin-total fin-negative">${money(s.outgoing)}</span><small>Histórico</small></button>
+ ${summaryTile('Transferências','transfers','Entre minhas contas')}${summaryTile('Resumo mensal','finance-month','Entradas, gastos e categorias')}</div>
+ <button class="tile fin-invest-tile wide" data-open="investments"><div class="row"><span class="glyph">◇</span><div class="grow"><strong>Investimentos</strong><small>${data.investments.length} ativos cadastrados</small></div><span class="fin-arrow">→</span></div><div class="fin-summary">${finValue('Valor registrado',s.invested)}${finValue('Rendimentos registrados',s.income,'fin-positive')}</div></button>
+ ${summaryTile('Evolução patrimonial','wealth','Histórico de saldos próprios registrados')}`;
 }
-function financeList(type){
- const isIn=type==='in',title=isIn?'Entradas':'Gastos',arr=data.finance.filter(x=>isIn?x.type==='in':x.type!=='in');
- const list=arr.map(x=>`<div class="item"><div class="desc"><strong>${escapeHTML(x.title)}</strong><div class="note">${escapeHTML(dateLabel(x.date))}</div>${x.body?`<p class="note hobby-note">${escapeHTML(x.body)}</p>`:''}</div><strong class="fin-amount ${isIn?'fin-positive':'fin-negative'}">${isIn?'+':'−'}${money(x.amount)}</strong><button class="danger" data-delete="finance" data-id="${escapeHTML(x.id)}" aria-label="Excluir movimentação">✕</button></div>`).join('');
- return back()+heading(title)+`<div class="panel"><small>Total registrado</small><div class="stat ${isIn?'fin-positive':'fin-negative'}">${money(totalMoney(arr))}</div></div><form class="panel" data-form="finance" data-type="${type}"><label for="title">Descrição</label><input id="title" name="title" required maxlength="140" placeholder="${isIn?'Ex.: Salário':'Ex.: Mercado'}">${amountField()}${dateField()}${noteField()}<div class="actions"><button class="primary" type="submit">Registrar ${isIn?'entrada':'gasto'}</button></div></form>`+section('Movimentações',String(arr.length))+`<div class="panel">${list||'<p class="empty">Nenhuma movimentação.</p>'}</div>`;
+function accounts(){
+ return back()+heading('Minhas contas')+`<div class="panel fin-balance"><small>Saldo disponível total</small><div class="stat">${money(financeSummary().cash)}</div><p class="note">Some somente o dinheiro disponível, sem repetir o que está na carteira de investimentos.</p></div><button class="primary wide" data-open="account-form">+ Cadastrar conta</button>`+section('Contas')+`<div class="panel">${data.accounts.map(a=>`<div class="history"><div class="row between"><div class="grow"><strong>${escapeHTML(a.title)}</strong><p class="stat">${money(balance(a))}</p><small>De terceiros: ${money(a.thirdParty)}</small></div>${editBtn('account-form',a.id)}${removeBtn('accounts',a.id)}</div></div>`).join('')||'<p class="empty">Cadastre Nubank, Mercado Pago, dinheiro ou outra conta.</p>'}</div>`;
+}
+function accountForm(a){
+ return back()+heading(a?'Editar conta':'Cadastrar conta')+`<form class="panel" data-form="account" data-id="${safeId(a?.id)}"><label for="title">Nome da conta</label><input id="title" name="title" required maxlength="80" placeholder="Nubank, Mercado Pago, dinheiro..." value="${escapeHTML(a?.title||'')}">${valueField('opening','Saldo inicial disponível (R$)',a?.opening)}<p class="note">Ao cadastrar, informe o dinheiro disponível hoje. Depois os lançamentos vinculados alteram o saldo. Editar o saldo inicial não apaga esses lançamentos.</p>${valueField('thirdParty','Valor reservado de terceiros (R$)',a?.thirdParty)}<p class="note">Informe somente o principal de terceiros que permanece nesta conta. Atualize esse valor se o principal for movimentado. Não o repita nos investimentos.</p><div class="actions"><button class="primary">Salvar conta</button></div></form>`;
+}
+function financeList(type,record){
+ const isIn=type==='in',title=isIn?'Entradas':'Gastos',arr=data.finance.filter(x=>x.type===type);
+ const list=arr.map(x=>`<div class="history"><div class="row between"><div class="grow"><strong>${escapeHTML(x.title)}</strong><div class="note">${escapeHTML(dateLabel(x.date))} · ${escapeHTML(x.category)} · ${escapeHTML(accountName(x.accountId))}</div></div><strong class="${isIn?'fin-positive':'fin-negative'}">${isIn?'+':'−'}${money(x.amount)}</strong></div>${x.body?`<p class="note hobby-note">${escapeHTML(x.body)}</p>`:''}<div class="actions">${editBtn('edit-finance',x.id)}${removeBtn('finance',x.id)}</div></div>`).join('');
+ return back()+heading(record?'Editar movimentação':title)+(!record?`<div class="panel"><small>Total histórico</small><div class="stat">${money(totalMoney(arr))}</div></div>`:'')+`${!data.accounts.length&&!record?'<div class="panel"><p>Cadastre uma conta antes de lançar movimentações novas.</p><button class="secondary" data-open="account-form">Cadastrar conta</button></div>':''}<form class="panel" data-form="finance" data-type="${type}" data-id="${safeId(record?.id)}"><label for="title">Descrição</label><input id="title" name="title" required maxlength="140" placeholder="${isIn?'Salário':'Mercado'}" value="${escapeHTML(record?.title||'')}">${amountField().replace('placeholder="0,00"',`value="${record?num(record.amount):''}" placeholder="0,00"`)}${accountField('accountId','Conta',record?.accountId,!!record)}<label for="category">Categoria</label><select id="category" name="category">${options(ownCategories[type],record?.category||'Outros')}</select>${dateField().replace(localDate(),escapeHTML(record?.date||localDate()))}${noteField().replace('</textarea>',escapeHTML(record?.body||'')+'</textarea>')}<div class="actions"><button class="primary" type="submit">${record?'Salvar edição':'Registrar'}</button></div></form>`+(record?'':section('Movimentações',String(arr.length))+`<div class="panel">${list||'<p class="empty">Nenhuma movimentação.</p>'}</div>`);
+}
+function transfers(record){
+ return back()+heading(record?'Editar transferência':'Transferências')+`<p class="note">Transferir entre suas contas não é entrada nem gasto.</p><form class="panel" data-form="transfer" data-id="${safeId(record?.id)}">${accountField('from','Conta de origem',record?.from)}${accountField('to','Conta de destino',record?.to)}${amountField().replace('placeholder="0,00"',`value="${record?num(record.amount):''}"`)}${dateField().replace(localDate(),escapeHTML(record?.date||localDate()))}${noteField().replace('</textarea>',escapeHTML(record?.body||'')+'</textarea>')}<div class="actions"><button class="primary">Salvar transferência</button></div></form>`+(record?'':section('Histórico')+`<div class="panel">${data.transfers.map(x=>`<div class="history"><strong>${escapeHTML(accountName(x.from))} → ${escapeHTML(accountName(x.to))}</strong><p>${money(x.amount)} · ${escapeHTML(dateLabel(x.date))}</p><div class="actions">${editBtn('edit-transfer',x.id)}${removeBtn('transfers',x.id)}</div></div>`).join('')||'<p class="empty">Nenhuma transferência.</p>'}</div>`);
+}
+let selectedMonth='';
+function monthSummary(){
+ const month=selectedMonth||localDate().slice(0,7);
+ const inMonth=x=>String(x.date||'').slice(0,7)===month;
+ const inc=data.finance.filter(x=>x.type==='in'&&inMonth(x)),out=data.finance.filter(x=>x.type==='out'&&inMonth(x));
+ const m=movementTotals(data.investmentMoves.filter(inMonth));
+ return back()+heading('Resumo mensal')+`<div class="panel"><label for="month">Mês</label><input id="month" type="month" value="${escapeHTML(month)}" data-fin-month><div class="fin-summary" style="margin-top:14px">${finValue('Entradas',totalMoney(inc),'fin-positive')}${finValue('Gastos',totalMoney(out),'fin-negative')}${finValue('Diferença',totalMoney(inc)-totalMoney(out))}${finValue('Rendimentos',m.income)}${finValue('Aportes registrados',m.buy)}${finValue('Resgates registrados',m.sell)}</div><p class="note">Inclui registros históricos datados. Transferências não entram nos totais de renda ou gastos.</p></div>`+section('Gastos por categoria')+`<div class="panel">${ownCategories.out.map(c=>`<div class="item"><span class="grow">${c}</span><strong>${money(totalMoney(out.filter(x=>x.category===c)))}</strong></div>`).join('')}</div>`;
+}
+function wealth(){
+ const s=financeSummary(),history=[...data.wealthHistory].sort((a,b)=>a.date.localeCompare(b.date)).slice(-12),max=Math.max(1,...history.map(x=>Math.abs(num(x.own))));
+ return back()+heading('Evolução patrimonial')+`<div class="panel fin-balance"><small>Patrimônio próprio registrado</small><div class="stat">${money(s.own)}</div><p class="note">Confira contas, valores dos ativos e reservas de terceiros. Registre a fotografia de hoje quando os valores estiverem corretos.</p><div class="actions"><button class="primary" data-action="snapshot-wealth">Registrar hoje</button></div></div>`+section('Últimos registros')+`<div class="panel">${history.map(x=>`<div class="wealth-entry"><div class="row between"><small>${escapeHTML(dateLabel(x.date))}</small><strong>${money(x.own)}</strong></div><div class="progressbar"><span style="width:${Math.min(100,Math.abs(num(x.own))/max*100)}%;${x.own<0?'background:var(--danger)':''}"></span></div><div class="actions">${removeBtn('wealthHistory',x.id)}</div></div>`).join('')||'<p class="empty">Nenhum registro. O gráfico usa somente fotos patrimoniais salvas.</p>'}</div>`;
 }
 function investments(){
- const s=movementTotals(data.investmentMoves);
- return back()+heading('Investimentos')+`<div class="panel"><div class="fin-summary">${finValue('Total de aportes',s.buy)}${finValue('Total de resgates',s.sell)}${finValue('Rendimentos recebidos',s.income,'fin-positive')}${finValue('Aportes menos resgates',s.buy-s.sell)}</div><p class="note">Controle manual de movimentações. Não é o valor atual da carteira.</p></div><button class="primary wide" data-open="new-investment">+ Cadastrar investimento</button>`+section('Minha carteira',String(data.investments.length))+`<div class="investment-list">${data.investments.map(a=>{
- let m=movementTotals(data.investmentMoves.filter(x=>x.assetId===a.id));return `<button class="tile investment-card" data-open="investment" data-id="${escapeHTML(a.id)}"><div class="row"><div class="grow"><strong>${escapeHTML(a.title)}</strong><small>${escapeHTML(a.type)}${UNIT_TYPES.has(a.type)?' · '+formatUnits(m.quantity)+' un.':''}</small></div><span class="fin-arrow" aria-hidden="true">→</span></div><div class="fin-summary">${finValue('Aportes',m.buy)}${finValue('Rendimentos recebidos',m.income,'fin-positive')}</div></button>`;
- }).join('')||'<div class="panel empty">Sua carteira está vazia. Cadastre um investimento para começar.</div>'}</div>`;
+ const s=financeSummary();
+ return back()+heading('Investimentos')+`<div class="panel"><div class="fin-summary">${finValue('Valor registrado',s.invested)}${finValue('Rendimentos registrados',s.income,'fin-positive')}${finValue('Total de aportes',s.buy)}${finValue('Total de resgates',s.sell)}</div><p class="note">Valor estimado pelos lançamentos ou informado manualmente. Rendimentos antigos sem destino não são somados ao valor da aplicação; confira o saldo real e atualize-o. Não há cotação automática.</p></div><button class="primary wide" data-open="new-investment">+ Cadastrar investimento</button>`+section('Minha carteira',String(data.investments.length))+`<div class="investment-list">${data.investments.map(a=>{let m=movementTotals(data.investmentMoves.filter(x=>x.assetId===a.id));return `<button class="tile investment-card" data-open="investment" data-id="${safeId(a.id)}"><div class="row"><div class="grow"><strong>${escapeHTML(a.title)}</strong><small>${escapeHTML(a.type)}${UNIT_TYPES.has(a.type)?' · '+formatUnits(m.quantity)+' un.':''}</small></div><span class="fin-arrow">→</span></div><div class="fin-summary">${finValue('Valor registrado',assetValue(a))}${finValue('Rendimentos',m.income,'fin-positive')}</div></button>`;}).join('')||'<div class="panel empty">Sua carteira está vazia.</div>'}</div>`;
 }
 function investmentForm(a){
- const editing=!!a;
- const locked=editing&&data.investmentMoves.some(x=>x.assetId===a.id);
- return back()+heading(editing?'Editar investimento':'Novo investimento')+`<form class="panel" data-form="investment" data-id="${escapeHTML(a?.id||'')}"><label for="title">Nome ou código do ativo</label><input id="title" name="title" required maxlength="80" placeholder="Ex.: MXRF11 ou Tesouro Selic" value="${escapeHTML(a?.title||'')}"><label for="asset-type">Tipo</label><select id="asset-type" name="type" ${locked?'disabled':''}>${ASSET_TYPES.map(t=>`<option ${a?.type===t?'selected':''}>${t}</option>`).join('')}</select>${locked?'<p class="note">O tipo fica fixo enquanto houver movimentações.</p>':''}<label for="broker">Instituição (opcional)</label><input id="broker" name="broker" maxlength="80" value="${escapeHTML(a?.broker||'')}" placeholder="Ex.: Nubank"><div class="actions"><button class="primary" type="submit">Salvar investimento</button></div></form>`;
+ const locked=a&&data.investmentMoves.some(x=>x.assetId===a.id);
+ return back()+heading(a?'Editar investimento':'Novo investimento')+`<form class="panel" data-form="investment" data-id="${safeId(a?.id)}"><label for="title">Nome ou código</label><input id="title" name="title" required maxlength="80" value="${escapeHTML(a?.title||'')}"><label for="asset-type">Tipo</label><select id="asset-type" name="type" ${locked?'disabled':''}>${options(ASSET_TYPES,a?.type)}</select><label for="broker">Instituição (opcional)</label><input id="broker" name="broker" maxlength="80" value="${escapeHTML(a?.broker||'')}">${valueField('thirdParty','Principal de terceiros neste ativo (R$)',a?.thirdParty)}<p class="note">Ex.: se o principal é de outra pessoa, mas o rendimento é seu, informe somente o principal de terceiros. Atualize essa reserva caso o principal mude.</p><div class="actions"><button class="primary">Salvar investimento</button></div></form>`;
 }
-function investmentDetail(a){
+function investmentDetail(a,record){
  const arr=data.investmentMoves.filter(x=>x.assetId===a.id),s=movementTotals(arr),hasUnits=UNIT_TYPES.has(a.type);
- const list=arr.map(x=>`<div class="item"><div class="desc"><strong>${MOVE_LABELS[x.kind]||'Movimentação'}</strong><div class="note">${escapeHTML(dateLabel(x.date))}${hasUnits&&x.kind!=='income'?' · '+formatUnits(x.quantity)+' un.':''}</div>${x.body?`<p class="note hobby-note">${escapeHTML(x.body)}</p>`:''}</div><strong class="fin-amount ${x.kind==='buy'?'':'fin-positive'}">${money(x.amount)}</strong><button class="danger" data-delete="investmentMoves" data-id="${escapeHTML(x.id)}" aria-label="Excluir movimentação">✕</button></div>`).join('');
- return back()+heading(escapeHTML(a.title))+`<div class="panel"><div class="row between"><small>${escapeHTML(a.type)}${a.broker?' · '+escapeHTML(a.broker):''}</small><button class="secondary" data-open="edit-investment" data-id="${escapeHTML(a.id)}">Editar</button></div>${hasUnits?`<div class="fin-quantity"><small>Quantidade registrada</small><div class="stat">${formatUnits(s.quantity)}</div></div>`:''}<div class="fin-summary">${finValue('Aportes',s.buy)}${finValue('Resgates / vendas',s.sell)}${finValue('Rendimentos recebidos',s.income,'fin-positive')}${finValue('Aportes menos resgates',s.buy-s.sell)}</div></div>`+section('Nova movimentação')+`<form class="panel" data-form="investment-move" data-id="${escapeHTML(a.id)}"><label for="move-type">Tipo</label><select id="move-type" name="kind" data-investment-move-type>${Object.entries(MOVE_LABELS).map(([k,n])=>`<option value="${k}">${n}</option>`).join('')}</select>${amountField('Valor total (R$)')}${hasUnits?'<div id="quantity-field"><label for="quantity">Quantidade de cotas / unidades</label><input id="quantity" name="quantity" type="number" inputmode="decimal" min="0.00000001" step="0.00000001" max="999999999" required placeholder="Ex.: 10"></div>':''}${dateField()}${noteField()}<div class="actions"><button class="primary" type="submit">Registrar movimentação</button></div><p class="note">Informe o valor efetivamente pago ou recebido, incluindo eventuais taxas no valor final.</p></form>`+section('Histórico',String(arr.length))+`<div class="panel">${list||'<p class="empty">Nenhuma movimentação.</p>'}</div><div class="actions"><button class="danger" data-delete="investments" data-id="${escapeHTML(a.id)}">Excluir investimento</button></div>`+(arr.length?'<p class="note">Para excluir este ativo, primeiro remova suas movimentações.</p>':'');
+ const list=arr.map(x=>`<div class="history"><div class="row between"><div class="grow"><strong>${MOVE_LABELS[x.kind]||'Movimentação'}</strong><div class="note">${escapeHTML(dateLabel(x.date))}${hasUnits&&x.kind!=='income'?' · '+formatUnits(x.quantity)+' un.':''} · ${x.destination==='retained'?'Permanece aplicado':escapeHTML(accountName(x.accountId))}</div></div><strong>${money(x.amount)}</strong></div><div class="actions">${editBtn('edit-investment-move',x.id)}${removeBtn('investmentMoves',x.id)}</div></div>`).join('');
+ const details=record?'':`<div class="panel"><div class="row between"><small>${escapeHTML(a.type)}${a.broker?' · '+escapeHTML(a.broker):''}</small>${editBtn('edit-investment',a.id)}</div><small>Valor registrado</small><div class="stat">${money(assetValue(a))}</div><div class="fin-summary">${finValue('De terceiros',a.thirdParty||0)}${finValue('Aportes',s.buy)}${finValue('Rendimentos',s.income)}${finValue('Resgates',s.sell)}</div>${hasUnits?`<p>Quantidade: ${formatUnits(s.quantity)} un.</p>`:''}</div><form class="panel" data-form="asset-value" data-id="${safeId(a.id)}">${valueField('value','Valor atual da aplicação (R$)',Math.max(0,assetValue(a)))}<p class="note">Atualize pelo valor total mostrado no banco. Isso não cria aporte, rendimento ou entrada fictícia.</p><div class="actions"><button class="primary">Atualizar valor</button></div></form>`;
+ const kind=record?.kind||'buy',destination=record?.destination||'account';
+ return back()+heading(record?'Editar movimentação':escapeHTML(a.title))+details+section(record?'Lançamento':'Nova movimentação')+`<form class="panel" data-form="investment-move" data-id="${safeId(a.id)}" data-move-id="${safeId(record?.id)}"><label for="move-type">Tipo</label><select id="move-type" name="kind" data-investment-move-type>${Object.entries(MOVE_LABELS).map(([k,n])=>`<option value="${k}" ${kind===k?'selected':''}>${n}</option>`).join('')}</select>${amountField('Valor total (R$)').replace('placeholder="0,00"',`value="${record?num(record.amount):''}"`)}${hasUnits?`<div id="quantity-field" ${kind==='income'?'hidden':''}><label for="quantity">Quantidade de cotas / unidades</label><input id="quantity" name="quantity" type="number" inputmode="decimal" min="0.00000001" step="0.00000001" max="999999999" value="${record?num(record.quantity):''}" ${kind==='income'?'disabled':'required'}></div>`:''}<label for="destination">Tratamento do dinheiro</label><select id="destination" name="destination" data-move-destination><option value="account" ${destination==='account'?'selected':''}>Movimentar uma conta</option><option value="retained" ${destination==='retained'?'selected':''} ${kind!=='income'?'disabled':''}>Rendimento permanece investido</option><option value="historical" ${destination==='historical'?'selected':''}>Registro anterior / sem efeito no caixa</option></select><div id="move-account" ${destination!=='account'?'hidden':''}>${accountField('accountId','Conta de origem / destino',record?.accountId,true)}</div><p class="note">Aportes novos saem da conta, resgates retornam a ela. Rendimento mantido investido aumenta a aplicação. Use registro anterior para posição que já possuía e que não deve alterar o caixa. Se o valor já consta na atualização manual, confira o valor da aplicação depois de editar o histórico.</p>${dateField().replace(localDate(),escapeHTML(record?.date||localDate()))}${noteField().replace('</textarea>',escapeHTML(record?.body||'')+'</textarea>')}<div class="actions"><button class="primary">Salvar movimentação</button></div></form>`+(record?'':section('Histórico',String(arr.length))+`<div class="panel">${list||'<p class="empty">Nenhuma movimentação.</p>'}</div><div class="actions">${removeBtn('investments',a.id)}</div>`);
 }
 function setList(k,items){
  const old=data[k];data[k]=items;
@@ -159,13 +208,13 @@ function hobbyDetail(h){
  return back()+heading(escapeHTML(h.title))+`<div class="panel">${safeImage(h.image)?`<img class="hobby-hero" src="${h.image}" alt="">`:''}<div class="row between"><strong>${escapeHTML(h.experience)}</strong><small>${escapeHTML(h.assessment)}</small></div><div class="tags">${h.tags.map(k=>`<span class="tag">${STATS.find(x=>x[0]===k)[1]}</span>`).join('')}</div>${h.body?`<h3>Por que me interessei?</h3><p class="hobby-note">${escapeHTML(h.body)}</p>`:''}${h.interests?`<h3 style="margin-top:14px">O que quero aprender</h3><p class="hobby-note">${escapeHTML(h.interests)}</p>`:''}<div class="actions"><button class="secondary" data-open="edit-hobby" data-id="${escapeHTML(h.id)}">Editar ficha</button><button class="danger" data-delete="hobbies" data-id="${escapeHTML(h.id)}">Excluir hobby</button></div></div>`+section('Atividades pendentes')+group(h.activities.filter(a=>!a.done),'Nenhuma atividade pendente.')+`<form class="panel" data-form="activity" data-id="${escapeHTML(h.id)}"><label for="title">Adicionar atividade</label><input id="title" name="title" maxlength="140" required placeholder="O próximo passo..."><div class="actions"><button class="primary">Adicionar</button></div></form>`+section('Concluídos')+group(h.activities.filter(a=>a.done),'Nenhuma atividade concluída.')+`<p class="note">Na primeira conclusão, cada atividade soma 1 ponto a cada atributo associado. Desmarcar e remarcar não dá pontos novamente.</p>`;
 }
 function settings(){
- return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.5</p>`;
+ return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.5.1</p>`;
 }
 function appearance(){
  let s=data.settings;return back()+heading('Editar aplicativo')+`<div class="panel"><h3>Tema</h3><div class="theme-option" style="margin-top:12px">${[['gold','Preto e dourado'],['violet','Roxo original']].map(([k,n])=>`<button class="tile" data-theme="${k}" aria-pressed="${s.theme===k}"><span class="theme-sample ${k}"></span><strong>${n}</strong></button>`).join('')}</div></div><form class="panel" data-form="settings"><h3>Preferências</h3><label for="name">Nome (opcional)</label><input id="name" name="name" maxlength="60" value="${escapeHTML(s.name)}" placeholder="Como quer ser chamado?"><label for="accent">Cor de destaque personalizada</label><div class="row"><input id="accent" name="accent" type="color" value="${/^#[0-9a-f]{6}$/i.test(s.accent||'')?s.accent:themes[s.theme]?.accent||themes.gold.accent}"><label class="toggle"><input type="checkbox" name="customAccent" ${s.accent?'checked':''}>Usar cor personalizada</label></div><label class="toggle"><input type="checkbox" name="splash" ${s.splash?'checked':''}>Mostrar abertura ao iniciar</label><div class="actions"><button class="primary">Salvar preferências</button></div></form>`;
 }
 let route={page:'home',id:''};
-const known=new Set(['home','menu','tasks','notes','progress','edit-stats','settings','appearance','new-hobby','hobby','edit-hobby','finance-in','finance-out','investments','new-investment','investment','edit-investment',...SECTIONS.map(s=>s[0])]);
+const known=new Set(['home','menu','tasks','notes','progress','edit-stats','settings','appearance','new-hobby','hobby','edit-hobby','finance-in','finance-out','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
 function validRoute(r){return r&&known.has(r.page)?{page:r.page,id:String(r.id||'')}:{page:'home',id:''};}
 function render(){
  const {page,id}=route;
@@ -175,6 +224,11 @@ function render(){
  switch(page){
   case'home':output=home();break;case'menu':output=menu();break;case'tasks':output=listPage('tasks','Tarefas','Nova tarefa');break;
   case'notes':output=notes();break;case'finance':output=finance();break;case'finance-in':output=financeList('in');break;case'finance-out':output=financeList('out');break;
+  case'accounts':output=accounts();break;case'account-form':output=accountForm(data.accounts.find(x=>x.id===id));break;
+  case'transfers':output=transfers();break;case'edit-transfer':output=transfers(data.transfers.find(x=>x.id===id));break;
+  case'edit-finance':{const r=data.finance.find(x=>x.id===id);output=r?financeList(r.type,r):finance();break;}
+  case'finance-month':output=monthSummary();break;case'wealth':output=wealth();break;
+  case'edit-investment-move':{const r=data.investmentMoves.find(x=>x.id===id),asset=data.investments.find(x=>x.id===r?.assetId);output=r&&asset?investmentDetail(asset,r):investments();break;}
   case'investments':output=investments();break;case'new-investment':output=investmentForm();break;case'investment':output=a?investmentDetail(a):investments();break;case'edit-investment':output=a?investmentForm(a):investments();break;case'progress':output=progress();break;case'edit-stats':output=editStats();break;
   case'hobbies':output=hobbies();break;case'new-hobby':output=hobbyForm();break;case'hobby':output=h?hobbyDetail(h):hobbies();break;case'edit-hobby':output=h?hobbyForm(h):hobbies();break;
   case'settings':output=settings();break;case'appearance':output=appearance();break;
@@ -213,6 +267,7 @@ document.addEventListener('click',e=>{
  if(t.hasAttribute('data-back')){backNav();return;}
  if(t.dataset.theme){data.settings.theme=t.dataset.theme;data.settings.accent='';save();applyTheme();render();return;}
  if(t.dataset.delete){const k=t.dataset.delete,id=t.dataset.id;if(!LISTS.includes(k))return;
+  if(k==='accounts'&&(data.finance.some(x=>x.accountId===id)||data.transfers.some(x=>x.from===id||x.to===id)||data.investmentMoves.some(x=>x.accountId===id))){notify('Remova ou altere os lançamentos vinculados antes de excluir a conta.');return;}
   if(k==='investments'&&data.investmentMoves.some(x=>x.assetId===id)){notify('Exclua as movimentações deste investimento primeiro.');return;}
   if(k==='investmentMoves'){
    const m=data.investmentMoves.find(x=>x.id===id);
@@ -225,6 +280,11 @@ document.addEventListener('click',e=>{
   if(k==='hobbies'||k==='investments')backNav();else render();return;
  }
  if(t.dataset.removeActivity){const h=data.hobbies.find(x=>x.id===t.dataset.hobby);if(h&&confirm('Excluir esta atividade?')){h.activities=h.activities.filter(a=>a.id!==t.dataset.removeActivity);save();render();}return;}
+ if(t.dataset.action==='snapshot-wealth'){
+  const d=localDate(),sum=financeSummary(),record={id:uid(),date:d,own:sum.own,cash:sum.cash,invested:sum.invested,third:sum.third};
+  if(data.wealthHistory.some(x=>x.date===d)&&!confirm('Atualizar o registro patrimonial de hoje?'))return;
+  if(setList('wealthHistory',[record,...data.wealthHistory.filter(x=>x.date!==d)])){render();notify('Patrimônio registrado.');}return;
+ }
  if(t.dataset.action==='export'){
   let raw=loadError?localStorage.getItem(KEY):JSON.stringify(data,null,2);let url=URL.createObjectURL(new Blob([raw||'{}'],{type:'application/json'}));let a=document.createElement('a');a.href=url;a.download='caverna-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);return;
  }
@@ -236,8 +296,11 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{if(e.target.dataset.range)document.getElementById('val-'+e.target.dataset.range).textContent=e.target.value;});
 document.addEventListener('change',async e=>{
  const t=e.target;
+ if(t.hasAttribute?.('data-fin-month')){selectedMonth=t.value;render();return;}
+ if(t.hasAttribute?.('data-move-destination')){const section=document.getElementById('move-account');if(section)section.hidden=t.value!=='account';return;}
  if(t.hasAttribute?.('data-investment-move-type')){
   const field=document.getElementById('quantity-field'),input=document.getElementById('quantity');
+  const selection=document.getElementById('destination'),retained=selection?.querySelector('option[value=retained]');if(retained){retained.disabled=t.value!=='income';if(retained.disabled&&selection.value==='retained'){selection.value='account';document.getElementById('move-account').hidden=false;}}
   if(field&&input){field.hidden=t.value==='income';input.required=!field.hidden;input.disabled=field.hidden;}
   return;
  }
@@ -264,20 +327,43 @@ document.addEventListener('submit',async e=>{
  if(k==='progress'){
    const stats={...data.currentStats};STATS.forEach(([s])=>stats[s]=clamp(obj[s]));data.currentStats=stats;data.progress.unshift({id:uid(),date:today(),body:obj.body,stats:{...stats}});save();backNav();return;
  }
+ const validNonnegative=v=>v!==''&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=999999999.99&&Math.abs(Number(v)*100-cents(v))<.0001;
+ const existsAccount=id=>data.accounts.some(x=>x.id===id);
+ const persist=(list,record,old)=>setList(list,old?data[list].map(x=>x.id===old.id?record:x):[record,...data[list]]);
+ if(k==='account'){
+  const old=data.accounts.find(x=>x.id===f.dataset.id),title=String(obj.title||'').trim();
+  if(!title||!validNonnegative(obj.opening)||!validNonnegative(obj.thirdParty)){notify('Confira nome e valores.');return;}
+  const record={...old,id:old?.id||uid(),title:title.slice(0,80),opening:cents(obj.opening)/100,thirdParty:cents(obj.thirdParty)/100};
+  if(persist('accounts',record,old)){backNav();notify('Conta salva.');}return;
+ }
+ if(k==='transfer'){
+  const old=data.transfers.find(x=>x.id===f.dataset.id);
+  if(!existsAccount(obj.from)||!existsAccount(obj.to)||obj.from===obj.to||!validAmount(obj.amount)||!validDate(obj.date)){notify('Escolha contas diferentes, valor e data válidos.');return;}
+  const record={id:old?.id||uid(),from:obj.from,to:obj.to,amount:cents(obj.amount)/100,date:obj.date,body:String(obj.body||'').slice(0,500)};
+  if(persist('transfers',record,old)){if(old)backNav();else render();notify('Transferência salva.');}return;
+ }
+ if(k==='asset-value'){
+  const a=data.investments.find(x=>x.id===f.dataset.id);
+  if(!a||!validNonnegative(obj.value)){notify('Confira o valor.');return;}
+  const record={...a,adjustment:(cents(obj.value)-cents(assetLedger(a)))/100,valuedAt:localDate()};
+  if(persist('investments',record,a)){render();notify('Valor atualizado.');}return;
+ }
  if(k==='finance'){
    const title=String(obj.title||'').trim(),type=f.dataset.type;
    if(!title){notify('Preencha a descrição.');return;}
    if(!['in','out'].includes(type)||!validAmount(obj.amount)||!validDate(obj.date)){notify('Confira o valor e a data.');return;}
-   const record={id:uid(),title,type,amount:cents(obj.amount)/100,date:obj.date,body:String(obj.body||'').slice(0,500)};
-   if(setList(k,[record,...data[k]])){render();notify('Movimentação registrada.');}return;
+   const old=data.finance.find(x=>x.id===f.dataset.id);
+   if((!old||obj.accountId)&&!existsAccount(obj.accountId)){notify('Selecione uma conta cadastrada.');return;}
+   const record={...old,id:old?.id||uid(),title,type,amount:cents(obj.amount)/100,date:obj.date,body:String(obj.body||'').slice(0,500),accountId:obj.accountId||'',category:ownCategories[type].includes(obj.category)?obj.category:'Outros'};
+   if(persist(k,record,old)){if(old)backNav();else render();notify('Movimentação registrada.');}return;
  }
  if(k==='investment'){
    const title=String(obj.title||'').trim(),old=data.investments.find(x=>x.id===f.dataset.id);
    if(f.dataset.id&&!old){notify('Investimento não encontrado.');return;}
    const locked=old&&data.investmentMoves.some(x=>x.assetId===old.id);
    const type=locked?old.type:obj.type;
-   if(!title||!ASSET_TYPES.includes(type)){notify('Informe o nome e o tipo do investimento.');return;}
-   const record={...old,id:old?.id||uid(),title:title.slice(0,80),type,broker:String(obj.broker||'').trim().slice(0,80)};
+   if(!title||!ASSET_TYPES.includes(type)||!validNonnegative(obj.thirdParty)){notify('Informe o nome e o tipo do investimento.');return;}
+   const record={...old,id:old?.id||uid(),title:title.slice(0,80),type,broker:String(obj.broker||'').trim().slice(0,80),thirdParty:cents(obj.thirdParty)/100};
    if(setList('investments',old?data.investments.map(x=>x.id===old.id?record:x):[record,...data.investments])){
     if(old)backNav();else replace('investment',record.id);
     notify('Investimento salvo.');
@@ -290,9 +376,11 @@ document.addEventListener('submit',async e=>{
    const rawQuantity=Number(obj.quantity);
    if(requiresUnits&&(!Number.isFinite(rawQuantity)||rawQuantity<.00000001||rawQuantity>999999999||Math.abs(rawQuantity-units(rawQuantity))>1e-10)){notify('Informe uma quantidade válida, com até 8 casas decimais.');return;}
    const quantity=requiresUnits?units(rawQuantity):0;
-   if(requiresUnits&&kind==='sell'&&quantity>movementTotals(data.investmentMoves.filter(x=>x.assetId===a.id)).quantity){notify('A quantidade vendida supera a quantidade registrada.');return;}
-   const record={id:uid(),assetId:a.id,kind,amount:cents(obj.amount)/100,quantity,date:obj.date,body:String(obj.body||'').slice(0,500)};
-   if(setList('investmentMoves',[record,...data.investmentMoves])){render();notify('Movimentação registrada.');}return;
+   const old=data.investmentMoves.find(x=>x.id===f.dataset.moveId),destination=obj.destination;
+   if(!['account','retained','historical'].includes(destination)||(destination==='retained'&&kind!=='income')||(destination==='account'&&!existsAccount(obj.accountId))){notify('Confira o tratamento do dinheiro e a conta.');return;}
+   const record={...old,id:old?.id||uid(),assetId:a.id,kind,amount:cents(obj.amount)/100,quantity,date:obj.date,body:String(obj.body||'').slice(0,500),destination,accountId:destination==='account'?obj.accountId:''};
+   if(UNIT_TYPES.has(a.type)&&movementTotals([...data.investmentMoves.filter(x=>x.assetId===a.id&&x.id!==old?.id),record]).quantity<0){notify('A quantidade ficaria negativa.');return;}
+   if(persist('investmentMoves',record,old)){if(old)backNav();else render();notify('Movimentação registrada.');}return;
  }
  const title=String(obj.title||'').trim();if(!title){notify('Preencha o nome ou título.');return;}
  if(k==='hobby'){
@@ -308,7 +396,7 @@ document.addEventListener('submit',async e=>{
  if(k==='activity'){
    const h=data.hobbies.find(x=>x.id===f.dataset.id);if(h){h.activities.push({id:uid(),title,done:false,rewardClaimed:false});save();render();}return;
  }
- if(!LISTS.includes(k)||['hobbies','progress','xpLog','finance','investments','investmentMoves'].includes(k))return;
+ if(!LISTS.includes(k)||['hobbies','progress','xpLog','finance','investments','investmentMoves','accounts','transfers','wealthHistory'].includes(k))return;
  const record={...obj,id:uid(),title,date:today()};
  if(CHECKABLE.has(k))record.done=false;
  if(k==='tasks'){record.xpReward=[10,20,30].includes(Number(obj.xpReward))?Number(obj.xpReward):10;record.xpClaimed=false;}

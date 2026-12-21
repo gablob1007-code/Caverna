@@ -1,5 +1,5 @@
-const CACHE='caverna-shell-v05';
-const FILES=['./','./index.html','./style.css','./app.js','./style.css?v=0.5','./app.js?v=0.5','./manifest.webmanifest','./caverna.webp','./caverna-v041-192.png','./caverna-v041-512.png','./caverna-v041-maskable.png','./icon.svg','./icon-192.png','./icon-512.png'];
+const CACHE='caverna-shell-v051';
+const FILES=['./','./index.html','./style.css','./app.js','./style.css?v=0.5.1','./app.js?v=0.5.1','./manifest.webmanifest','./caverna.webp','./caverna-v041-192.png','./caverna-v041-512.png','./caverna-v041-maskable.png','./icon.svg','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
   await cache.addAll(FILES.map(path=>new Request(path,{cache:'reload'})));
