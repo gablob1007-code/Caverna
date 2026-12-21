@@ -1,0 +1,18 @@
+CAVERNA — versão inicial
+
+O que contém:
+- Agenda inicial de tarefas
+- Notas/diário
+- Metas
+- Finanças simples
+- Biblioteca, filmes/séries, saúde, alimentação, estudos e projetos como listas de registros
+- Exportação de backup JSON
+- Armazenamento local e cache offline
+
+IMPORTANTE:
+Para instalar como app no Android e habilitar o funcionamento offline via Service Worker, publique esta pasta em um endereço HTTPS.
+Uma opção gratuita é GitHub Pages. Depois abra o endereço no Chrome do Android > menu ⋮ > Instalar app / Adicionar à tela inicial.
+Os dados ficam no armazenamento do navegador do aparelho. Não limpe os dados do Chrome/site sem antes exportar um backup.
+Esta versão não sincroniza entre aparelhos e não possui lembretes em segundo plano.
+
+Sistema de progresso: permite atualizar oito atributos de 0 a 100, salvar registros datados, manter histórico e comparar com o registro anterior. Os valores são autoavaliações pessoais, não métricas médicas.
