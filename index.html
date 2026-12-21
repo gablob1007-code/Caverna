@@ -1,59 +1,30 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#101114">
+<meta name="theme-color" content="#0c0c0d">
 <meta name="description" content="Seu espaço pessoal, privado e offline.">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
 <title>Caverna</title>
-<style>
-:root{color-scheme:dark;--bg:#101114;--panel:#191b20;--panel2:#20232a;--line:#2b2e36;--text:#f1f2f4;--muted:#9b9eaa;--accent:#b6a0ff;--accent2:#31284a;--danger:#ff8585}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,-apple-system,Segoe UI,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
-button,input,textarea,select{font:inherit}button{cursor:pointer}
-.app{max-width:760px;margin:auto;padding:20px 16px 96px}
-header{display:flex;align-items:center;justify-content:space-between;margin:4px 0 24px}
-.brand{display:flex;align-items:center;gap:11px}.logo{width:42px;height:42px;border-radius:14px;background:var(--accent2);display:grid;place-items:center;font-size:23px}
-h1{font-size:22px;margin:0;letter-spacing:.2px} .sub{color:var(--muted);font-size:12px;margin-top:3px}
-.iconbtn,.navbtn{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:13px;padding:10px}
-.hero{position:relative;overflow:hidden;background:linear-gradient(90deg,rgba(16,17,20,.98) 0%,rgba(16,17,20,.82) 48%,rgba(16,17,20,.18) 100%),url('hero-character.jpg') center 35%/cover;border:1px solid #373044;border-radius:22px;padding:22px 20px;min-height:205px;margin-bottom:18px;display:flex;flex-direction:column;justify-content:center}
-.eyebrow{color:var(--accent);font-size:11px;text-transform:uppercase;letter-spacing:1.3px;font-weight:700}
-.hero h2{font-size:24px;margin:8px 0 6px}.hero p{margin:0;color:var(--muted);line-height:1.5}
-.section-title{display:flex;justify-content:space-between;align-items:center;margin:24px 2px 12px}.section-title h3{font-size:14px;margin:0}.muted{color:var(--muted)}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.tile{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px;min-height:112px;text-align:left;color:var(--text)}
-.tile:active,.navbtn:active{transform:scale(.98)}.tile .ico{font-size:22px;margin-bottom:12px}.tile strong{display:block;font-size:14px}.tile small{display:block;color:var(--muted);margin-top:5px}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px;margin:10px 0}
-.row{display:flex;gap:9px;align-items:center}.row>*{min-width:0}.grow{flex:1}
-input,textarea,select{width:100%;background:#111318;border:1px solid var(--line);border-radius:12px;padding:12px;color:var(--text);outline:none}
-textarea{min-height:100px;resize:vertical}label{display:block;font-size:12px;color:var(--muted);margin:12px 0 6px}
-.primary{background:var(--accent);color:#171321;border:0;border-radius:12px;padding:12px 15px;font-weight:700}
-.secondary{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:11px 13px}
-.danger{color:var(--danger);background:transparent;border:0;padding:8px}
-.item{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}.item:last-child{border:0}
-.item input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent)}
-.item .desc{flex:1;overflow-wrap:anywhere}.done{text-decoration:line-through;color:var(--muted)}
-nav{position:fixed;bottom:0;left:0;right:0;background:#141519ed;backdrop-filter:blur(14px);border-top:1px solid var(--line);padding:9px 12px calc(9px + env(safe-area-inset-bottom));display:flex;justify-content:center;z-index:4}
-.navinner{display:flex;width:min(100%,520px);justify-content:space-around}.navbtn{border:0;background:transparent;color:var(--muted);font-size:11px;display:grid;gap:3px;justify-items:center;padding:6px 12px}.navbtn span{font-size:19px}.navbtn.active{color:var(--accent)}
-.back{background:none;border:0;color:var(--accent);padding:0;margin:0 0 18px;font-weight:600}
-.empty{color:var(--muted);font-size:13px;padding:14px 0}
-.stat{font-size:24px;font-weight:700}.statlabel{font-size:12px;color:var(--muted)}
-.progressbar{height:8px;background:#292630;border-radius:20px;overflow:hidden;margin-top:8px}.progressbar span{display:block;height:100%;background:linear-gradient(90deg,#8c55ef,#c2a5ff);border-radius:20px}.statgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.statcard{background:#14151a;border:1px solid var(--line);border-radius:14px;padding:12px}.statcard strong{font-size:13px}.statcard .value{font-size:20px;font-weight:750;margin-top:5px}.delta{font-size:11px;color:#bca5ff;margin-top:5px}.historyrow{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
-.hidden{display:none!important}.note{font-size:12px;color:var(--muted);line-height:1.5}
-@media(min-width:600px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.app{padding-top:28px}}
-</style>
 </head>
 <body>
+<div class="splash" id="splash" aria-hidden="true"><img src="caverna.webp" alt=""><h1>CAVERNA</h1><p>Disciplina. Evolução. Liberdade.</p></div>
 <div class="app">
-<header><div class="brand"><div class="logo">⌂</div><div><h1>Caverna</h1><div class="sub">Seu espaço. No seu ritmo.</div></div></div><button class="iconbtn" id="settingsBtn" aria-label="Configurações">⚙</button></header>
-<main id="main"></main>
+<header><button class="brand" data-open="home" aria-label="Ir para início"><img src="icon-192.png" alt=""><div><span class="brand-name">CAVERNA</span><small>Seu espaço. No seu ritmo.</small></div></button><button class="icon-btn" data-open="menu" aria-label="Abrir meu espaço" title="Meu espaço">☰</button></header>
+<main id="main" tabindex="-1"></main>
 </div>
-<nav><div class="navinner">
-<button class="navbtn active" data-tab="home"><span>⌂</span>Início</button>
-<button class="navbtn" data-tab="tasks"><span>☑</span>Tarefas</button>
-<button class="navbtn" data-tab="notes"><span>▤</span>Notas</button>
-<button class="navbtn" data-tab="goals"><span>◎</span>Metas</button>
+<nav aria-label="Navegação principal"><div class="nav-inner">
+<button data-open="home"><span aria-hidden="true">⌂</span>Início</button>
+<button data-open="tasks"><span aria-hidden="true">☑</span>Tarefas</button>
+<button data-open="notes"><span aria-hidden="true">▤</span>Notas</button>
+<button data-open="goals"><span aria-hidden="true">◎</span>Metas</button>
+<button data-open="settings"><span aria-hidden="true">⚙</span>Config.</button>
 </div></nav>
-<script src="app.js"></script>
-</body></html>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js" defer></script>
+</body>
+</html>
