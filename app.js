@@ -1,6 +1,6 @@
 'use strict';
 const KEY='caverna-v1';
-const VERSION=6; // schema for release 0.5.1
+const VERSION=7; // schema for release 0.6
 const STATS=[['strength','Força'],['endurance','Resistência'],['agility','Agilidade'],['dexterity','Destreza'],['intellect','Intelecto'],['discipline','Disciplina']];
 const SECTIONS=[
  ['finance','Finanças','R$','Entradas, gastos e investimentos'],
@@ -19,11 +19,102 @@ const LISTS=['tasks','notes','goals','finance','books','media','habits','study',
 const main=document.getElementById('main');
 const escapeHTML=(s='')=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=(x)=>Number.isFinite(Number(x))?Number(x):0;
-const clamp=(x)=>Math.max(0,Math.min(100,Math.round(num(x))));
+const DIFFICULTIES=[['10','Fácil',10,10],['20','Média',20,20],['40','Difícil',40,40]];
+const statRound=v=>Math.round((num(v)+Number.EPSILON)*100)/100;
+const clamp=v=>Math.max(0,Math.min(200,statRound(v)));
+const statText=v=>statRound(v).toLocaleString('pt-BR',{maximumFractionDigits:2});
+const ranks=['F','E','D','C','B','A','S'];
+function rankOf(v){v=clamp(v);return ranks[v<100?0:Math.min(6,1+Math.floor((v-100)/20))];}
+function nextRank(v){v=clamp(v);return v<100?100:Math.min(200,100+20*(Math.floor((v-100)/20)+1));}
+function validTags(tags){return [...new Set(Array.isArray(tags)?tags:[])].filter(k=>STATS.some(([s])=>s===k));}
+function splitPoints(tags,hundredths){
+ const keys=validTags(tags);if(!keys.length)return {};
+ const q=Math.floor(hundredths/keys.length),r=hundredths%keys.length;
+ return Object.fromEntries(keys.map((k,i)=>[k,(q+(i<r?1:0))/100]));
+}
+function taskReward(t){
+ const diff=DIFFICULTIES.find(d=>d[2]===num(t.xpReward||10))||(num(t.xpReward)===30?DIFFICULTIES[2]:DIFFICULTIES[0]);
+ return {xp:t.legacyPaid?0:(num(t.xpReward)===30?30:diff[2]),stats:splitPoints(validTags(t.tags).slice(0,2),diff[3])};
+}
+function rewardContributions(d){
+ const stats=Object.fromEntries(STATS.map(([k])=>[k,0]));let xp=0;const logs=[];
+ function add(r,label,date,id,legacy=false){
+  if(!r)return;
+  xp+=Math.max(0,num(r.xp));
+  STATS.forEach(([k])=>{stats[k]+=Math.round(num(r.stats?.[k])*100);});
+  if(num(r.xp)>0&&!legacy)logs.push({id,label,date,xp:num(r.xp)});
+ }
+ d.tasks.filter(t=>t.done).forEach(t=>add(t.rpgAward,t.title,t.completedDate||t.date,t.id,t.rpgAward?.legacy));
+ for(const h of d.hobbies){
+   h.activities.filter(a=>a.done).forEach(a=>add(a.rpgAward,h.title+' · '+a.title,a.completedDate||h.date,a.id));
+   const practices=d.tasks.filter(t=>t.done&&t.hobbyId===h.id);
+   const count=Math.floor(practices.length/20);
+   for(let i=1;i<=count;i++){
+    const date=practices[practices.length-i*20]?.completedDate||'';
+    add({xp:50,stats:{intellect:.5,discipline:.5}},h.title+' · Marco de '+i*20+' práticas',date,'milestone-'+h.id+'-'+i);
+   }
+ }
+ return {xp,stats:Object.fromEntries(STATS.map(([k])=>[k,stats[k]/100])),logs};
+}
+function recalcRpg(d){
+ const r=rewardContributions(d);
+ d.xp=Math.max(0,Math.round(num(d.rpgBase.xp)+r.xp));
+ d.currentStats={...d.currentStats,...Object.fromEntries(STATS.map(([k])=>[k,clamp(num(d.rpgBase.stats[k])+r.stats[k])]))};
+ return r;
+}
+function initializeRpg(d,saved){
+ if(!saved.rpgBase||typeof saved.rpgBase.stats!=='object'){
+  let remaining=Math.max(0,num(d.xp));
+  d.tasks=d.tasks.map(t=>{
+   const record={...t,xpReward:[10,20,30,40].includes(num(t.xpReward))?num(t.xpReward):10,tags:validTags(t.tags).slice(0,2),hobbyId:''};
+   if(t.done&&t.xpClaimed){
+    const xp=Math.min(remaining,Math.max(0,num(t.xpReward||10)));remaining-=xp;
+    record.rpgAward={xp,stats:{},legacy:true};
+   }else if(t.xpClaimed){record.legacyPaid=true;}
+   return record;
+  });
+  d.hobbies=d.hobbies.map(h=>({...h,activities:h.activities.map(a=>({...a,legacyPaid:!!a.rewardClaimed}))}));
+  d.rpgBase={xp:remaining,stats:Object.fromEntries(STATS.map(([k])=>[k,d.currentStats[k]]))};
+ }else{
+  d.rpgBase={xp:Math.max(0,num(saved.rpgBase.xp)),stats:Object.fromEntries(STATS.map(([k])=>[k,statRound(saved.rpgBase.stats?.[k])]))};
+  d.tasks=d.tasks.map(t=>({...t,tags:validTags(t.tags).slice(0,2)}));
+ }
+ recalcRpg(d);
+}
+function rpgChange(fn){
+ const previous=JSON.stringify(data);
+ fn();recalcRpg(data);
+ if(!save()){data=JSON.parse(previous);render();return false;}
+ render();return true;
+}
+function practiceCount(h){return data.tasks.filter(t=>t.done&&t.hobbyId===h.id).length;}
+function practicePanel(h){
+ const n=practiceCount(h),m=n%20;
+ const pending=data.tasks.filter(t=>!t.done&&t.hobbyId===h.id);
+ const pendingList=pending.map(t=>`<div class="item"><input type="checkbox" data-check="tasks" data-id="${escapeHTML(t.id)}" aria-label="Concluir ${escapeHTML(t.title)}"><div class="desc"><strong>${escapeHTML(t.title)}</strong><small> ${num(t.xpReward)} XP</small></div><button class="secondary task-edit" data-open="edit-task" data-id="${escapeHTML(t.id)}">Editar</button></div>`).join('');
+ return `<div class="panel"><div class="row between"><h3>Práticas do hobby</h3><strong class="rank-label">${n}</strong></div><div class="progressbar" role="progressbar" aria-label="Próximo marco de prática" aria-valuemin="0" aria-valuemax="20" aria-valuenow="${m}"><span style="width:${m*5}%"></span></div><p class="note">${m}/20 até o próximo marco · ${Math.floor(n/20)} marcos concluídos</p><p class="note">A cada 20 tarefas de prática concluídas: +50 XP, +0,5 Intelecto e +0,5 Disciplina.</p><div class="actions"><button class="primary" data-open="practice-task" data-id="${escapeHTML(h.id)}">+ Registrar prática</button></div>${pendingList?'<div class="practice-pending"><p class="note">Práticas pendentes</p>'+pendingList+'</div>':''}</div>`;
+}
+function taskForm(t,hobby){
+ const editing=!!t,chosen=t?.tags||hobby?.tags?.slice(0,2)||[],hobbyId=t?.hobbyId||hobby?.id||'',value=t?.xpReward||10;
+ const options=[...DIFFICULTIES];if(value===30)options.push(['30','Difícil (recompensa antiga)',30,40]);
+ return `<form class="panel" data-form="task-rpg" data-id="${escapeHTML(t?.id||'')}"><label for="title">Descrição</label><input id="title" name="title" maxlength="140" required value="${escapeHTML(t?.title||(hobby?'Praticar '+hobby.title:''))}" placeholder="Ex.: Estudar 30 minutos"><label for="body">Observações (opcional)</label><textarea id="body" name="body" maxlength="1000">${escapeHTML(t?.body||'')}</textarea><label for="xpReward">Dificuldade</label><select id="xpReward" name="xpReward">${options.map(([v,n,x,p])=>`<option value="${v}" ${num(v)===num(value)?'selected':''}>${n} · ${x} XP · ${statText(p/100)} ponto</option>`).join('')}</select><label>Quais atributos a tarefa desenvolve? (até 2)</label><div class="tags">${STATS.map(([k,n])=>`<label class="tag"><input type="checkbox" name="tags" value="${k}" data-task-tag ${chosen.includes(k)?'checked':''}>${n}</label>`).join('')}</div><p class="note">Com dois atributos, os pontos são divididos igualmente. Sem atributo selecionado, a tarefa gera apenas XP.</p>${data.hobbies.length?`<label for="hobbyId">Prática de hobby (opcional)</label><select id="hobbyId" name="hobbyId"><option value="">Nenhum</option>${data.hobbies.map(h=>`<option value="${escapeHTML(h.id)}" ${hobbyId===h.id?'selected':''}>${escapeHTML(h.title)}</option>`).join('')}</select>`:''}<div class="actions"><button class="primary" type="submit">${editing?'Salvar tarefa':'Adicionar tarefa'}</button></div></form>`;
+}
+function taskPage(){
+ const row=t=>{
+  const tags=validTags(t.tags).map(k=>STATS.find(x=>x[0]===k)[1]);
+  const h=data.hobbies.find(x=>x.id===t.hobbyId);
+  const p=taskReward(t);
+  return `<div class="item"><input type="checkbox" aria-label="Concluir ${escapeHTML(t.title)}" data-check="tasks" data-id="${escapeHTML(t.id)}" ${t.done?'checked':''}><div class="desc ${t.done?'done':''}"><strong>${escapeHTML(t.title)}</strong>${t.body?`<p class="note hobby-note">${escapeHTML(t.body)}</p>`:''}<p class="note">${p.xp} XP${tags.length?' · '+tags.map((n,i)=>n+' +'+statText(Object.values(p.stats)[i]||0)).join(' · '):''}${h?' · '+escapeHTML(h.title):''}</p>${t.completedDate&&t.done?`<small>Concluída em ${escapeHTML(t.completedDate)}</small>`:''}</div><button class="secondary task-edit" data-open="edit-task" data-id="${escapeHTML(t.id)}" aria-label="Editar tarefa">Editar</button><button class="danger" data-delete="tasks" data-id="${escapeHTML(t.id)}" aria-label="Excluir tarefa">✕</button></div>`;
+ };
+ const group=(a,msg)=>`<div class="panel">${a.map(row).join('')||'<p class="empty">'+msg+'</p>'}</div>`;
+ const pending=data.tasks.filter(t=>!t.done),done=data.tasks.filter(t=>t.done);
+ return back()+heading('Tarefas')+taskForm()+section('Pendentes',String(pending.length))+group(pending,'Nenhuma tarefa pendente.')+section('Concluídos',String(done.length))+group(done,'Nenhuma tarefa concluída.');
+}
+
 const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
 const today=()=>new Date().toLocaleDateString('pt-BR');
 const money=(v)=>num(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-function defaultData(){return {...Object.fromEntries(LISTS.map(k=>[k,[]])),xp:0,currentStats:Object.fromEntries(STATS.map(([k])=>[k,0])),settings:{theme:'gold',accent:'',name:'',splash:true},schemaVersion:VERSION};}
+function defaultData(){return {...Object.fromEntries(LISTS.map(k=>[k,[]])),xp:0,rpgBase:{xp:0,stats:Object.fromEntries(STATS.map(([k])=>[k,0]))},currentStats:Object.fromEntries(STATS.map(([k])=>[k,0])),settings:{theme:'gold',accent:'',name:'',splash:true},schemaVersion:VERSION};}
 function normalizeStats(old={}){
  return {...old,strength:clamp(old.strength),endurance:clamp(old.endurance??old.conditioning),agility:clamp(old.agility??old.speed),dexterity:clamp(old.dexterity),intellect:clamp(old.intellect??old.knowledge),discipline:clamp(old.discipline??old.focus??old.mindset)};
 }
@@ -39,7 +130,7 @@ function normalize(saved={}){
  // Old records have no account attribution. Preserve them as history, not cash movements.
  d.finance=d.finance.map(x=>({...x,accountId:x.accountId||'',category:x.category||'Outros'}));
  d.investmentMoves=d.investmentMoves.map(x=>({...x,accountId:x.accountId||'',destination:x.destination||(x.accountId?'account':'historical')}));
- d.xp=Math.max(0,num(d.xp));d.schemaVersion=VERSION;return d;
+ d.xp=Math.max(0,num(d.xp));initializeRpg(d,saved);d.schemaVersion=VERSION;return d;
 }
 let data, loadError=false;
 try{data=normalize(JSON.parse(localStorage.getItem(KEY)||'{}'));}catch(e){data=defaultData();loadError=true;}
@@ -65,9 +156,9 @@ function radar(){
  const cx=180,cy=130,r=82;
  const point=(i,f)=>{let a=(i*60-90)*Math.PI/180;return [cx+Math.cos(a)*r*f,cy+Math.sin(a)*r*f];};
  const pts=(f)=>STATS.map((_,i)=>point(i,f).map(n=>n.toFixed(1)).join(',')).join(' ');
- const values=STATS.map(([k],i)=>point(i,clamp(data.currentStats[k])/100));
- const title=STATS.map(([k,n])=>n+': '+clamp(data.currentStats[k])+' de 100').join(', ');
- return `<svg class="radar" viewBox="0 0 360 260" role="img" aria-label="${escapeHTML(title)}"><title>${escapeHTML(title)}</title>${[.25,.5,.75,1].map(f=>`<polygon class="gridline" points="${pts(f)}"/>`).join('')}${STATS.map((_,i)=>{let [x,y]=point(i,1);return `<line class="axis" x1="${cx}" y1="${cy}" x2="${x}" y2="${y}"/>`;}).join('')}<polygon class="shape" points="${values.map(p=>p.join(',')).join(' ')}"/>${values.map(([x,y])=>`<circle class="dot" cx="${x}" cy="${y}" r="3"/>`).join('')}${STATS.map(([k,n],i)=>{let [x,y]=point(i,1.23);return `<text x="${x}" y="${y-2}" text-anchor="middle">${n}<tspan x="${x}" dy="14" fill="var(--accent)">${clamp(data.currentStats[k])}</tspan></text>`;}).join('')}</svg>`;
+ const values=STATS.map(([k],i)=>point(i,clamp(data.currentStats[k])/200));
+ const title=STATS.map(([k,n])=>n+': '+statText(clamp(data.currentStats[k]))+' · Rank '+rankOf(data.currentStats[k])).join(', ');
+ return `<svg class="radar" viewBox="0 0 360 260" role="img" aria-label="${escapeHTML(title)}"><title>${escapeHTML(title)}</title>${[.25,.5,.75,1].map(f=>`<polygon class="gridline" points="${pts(f)}"/>`).join('')}${STATS.map((_,i)=>{let [x,y]=point(i,1);return `<line class="axis" x1="${cx}" y1="${cy}" x2="${x}" y2="${y}"/>`;}).join('')}<polygon class="shape" points="${values.map(p=>p.join(',')).join(' ')}"/>${values.map(([x,y])=>`<circle class="dot" cx="${x}" cy="${y}" r="3"/>`).join('')}${STATS.map(([k,n],i)=>{let [x,y]=point(i,1.23);return `<text x="${x}" y="${y-2}" text-anchor="middle">${n}<tspan x="${x}" dy="14" fill="var(--accent)">${statText(clamp(data.currentStats[k]))} · ${rankOf(data.currentStats[k])}</tspan></text>`;}).join('')}</svg>`;
 }
 const back=()=>'<button class="back" data-back>← Voltar</button>';
 const heading=(x)=>`<h2>${x}</h2>`;
@@ -76,7 +167,7 @@ const tile=([id,n,ic,d])=>`<button class="tile" data-open="${id}"><span class="g
 function home(){
  const name=data.settings.name.trim();
  return `<section class="hero"><h2>${name?'Bem-vindo, '+escapeHTML(name)+'.':'Bem-vindo à Caverna.'}</h2><p>Disciplina. Evolução. Liberdade.</p></section>
- <div class="dashboard"><div class="panel"><div class="row between"><h3>Minha evolução</h3><button class="secondary" data-open="progress">Ficha →</button></div>${radar()}<small>Atributos pessoais · 0 a 100</small></div><div>${levelPanel()}<div class="grid"><button class="tile" data-open="tasks"><div class="stat">${data.tasks.filter(x=>!x.done).length}</div><small>Tarefas pendentes</small></button><button class="tile" data-open="hobbies"><div class="stat">${data.hobbies.length}</div><small>Hobbies</small></button></div></div></div>
+ <div class="dashboard"><div class="panel"><div class="row between"><h3>Minha evolução</h3><button class="secondary" data-open="progress">Ficha →</button></div>${radar()}<small>Atributos pessoais · Rank F a S</small></div><div>${levelPanel()}<div class="grid"><button class="tile" data-open="tasks"><div class="stat">${data.tasks.filter(x=>!x.done).length}</div><small>Tarefas pendentes</small></button><button class="tile" data-open="hobbies"><div class="stat">${data.hobbies.length}</div><small>Hobbies</small></button></div></div></div>
  ${section('Acesso rápido')}<div class="grid area-grid">${SECTIONS.filter(s=>['study','projects','hobbies','health','finance','books'].includes(s[0])).map(tile).join('')}</div><div class="actions"><button class="secondary wide" data-open="menu">Ver todas as áreas →</button></div>`;
 }
 function menu(){return back()+heading('Meu espaço')+`<p class="intro">Todas as áreas do seu espaço pessoal.</p><button class="tile wide" data-open="progress"><span class="glyph">◇</span><strong>Ficha de personagem</strong><small>Nível, atributos e evolução</small></button>`+section('Minhas áreas')+`<div class="grid area-grid">${SECTIONS.map(tile).join('')}</div>`;}
@@ -192,9 +283,9 @@ function setList(k,items){
 }
 function progress(){
  const history=data.progress;
- return back()+heading('Ficha de personagem')+levelPanel()+`<div class="panel"><h3>Atributos</h3>${radar()}<div class="statcards">${STATS.map(([k,n])=>`<div class="statcard"><strong>${n}</strong><div class="value">${clamp(data.currentStats[k])}<small>/100</small></div></div>`).join('')}</div><p class="note">Indicadores pessoais, não avaliações profissionais.</p><div class="actions"><button class="secondary" data-open="edit-stats">Registrar evolução</button><button class="secondary" data-open="hobbies">Meus hobbies</button></div></div>`+section('Histórico de evolução',String(history.length))+`<div class="panel">${history.map(x=>`<div class="history"><div class="row between"><strong>${escapeHTML(x.date)}</strong><button class="danger" data-delete="progress" data-id="${escapeHTML(x.id)}" aria-label="Excluir registro">✕</button></div><small>${escapeHTML(x.body||'Registro de atributos')}</small><p class="note">${STATS.map(([k,n])=>n+': '+clamp(x.stats[k])).join(' · ')}</p></div>`).join('')||'<p class="empty">Nenhum registro ainda.</p>'}</div>`+section('Experiência recente')+`<div class="panel">${data.xpLog.slice(0,12).map(x=>`<div class="item"><div class="desc"><strong>${escapeHTML(x.label)}</strong><small>${escapeHTML(x.date)}</small></div><strong>+${num(x.xp)} XP</strong></div>`).join('')||'<p class="empty">Conclua tarefas para ganhar XP.</p>'}</div>`;
+ return back()+heading('Ficha de personagem')+levelPanel()+`<div class="panel"><h3>Atributos</h3>${radar()}<div class="statcards">${STATS.map(([k,n])=>`<div class="statcard"><strong>${n}</strong><div class="value">${statText(clamp(data.currentStats[k]))}</div><div class="rank-label">Rank ${rankOf(data.currentStats[k])}</div><small>${clamp(data.currentStats[k])>=200?'Rank máximo':'Próximo: '+statText(nextRank(data.currentStats[k]))}</small></div>`).join('')}</div><p class="note">Indicadores pessoais, não avaliações profissionais.</p><div class="actions"><button class="secondary" data-open="edit-stats">Registrar evolução</button><button class="secondary" data-open="hobbies">Meus hobbies</button></div></div>`+section('Histórico de evolução',String(history.length))+`<div class="panel">${history.map(x=>`<div class="history"><div class="row between"><strong>${escapeHTML(x.date)}</strong><button class="danger" data-delete="progress" data-id="${escapeHTML(x.id)}" aria-label="Excluir registro">✕</button></div><small>${escapeHTML(x.body||'Registro de atributos')}</small><p class="note">${STATS.map(([k,n])=>n+': '+statText(clamp(x.stats[k]))).join(' · ')}</p></div>`).join('')||'<p class="empty">Nenhum registro ainda.</p>'}</div>`+section('Experiência registrada')+`<div class="panel">${[...rewardContributions(data).logs,...data.xpLog].slice(0,12).map(x=>`<div class="item"><div class="desc"><strong>${escapeHTML(x.label)}</strong><small>${escapeHTML(x.date)}</small></div><strong>+${num(x.xp)} XP</strong></div>`).join('')||'<p class="empty">Conclua tarefas para ganhar XP.</p>'}</div>`;
 }
-function editStats(){return back()+heading('Registrar evolução')+`<p class="intro">Ajuste os valores de 0 a 100 usando sua própria escala. As atividades de hobbies também podem contribuir automaticamente.</p><form class="panel" data-form="progress">${STATS.map(([k,n])=>`<label for="stat-${k}">${n}: <strong id="val-${k}">${clamp(data.currentStats[k])}</strong>/100</label><input id="stat-${k}" type="range" name="${k}" min="0" max="100" value="${clamp(data.currentStats[k])}" data-range="${k}">`).join('')}<label for="body">Observação</label><textarea id="body" name="body" placeholder="O que mudou?"></textarea><div class="actions"><button class="primary">Salvar evolução</button></div></form>`;}
+function editStats(){return back()+heading('Registrar evolução')+`<p class="intro">Ajuste seus atributos manualmente (0 a 200). As tarefas também atualizam os pontos automaticamente.</p><form class="panel" data-form="progress">${STATS.map(([k,n])=>`<label for="stat-${k}">${n}: <strong id="val-${k}">${statText(clamp(data.currentStats[k]))}</strong> · Rank ${rankOf(data.currentStats[k])}</label><input id="stat-${k}" type="number" inputmode="decimal" name="${k}" min="0" max="200" step="0.01" required value="${clamp(data.currentStats[k])}" data-range="${k}">`).join('')}<label for="body">Observação</label><textarea id="body" name="body" placeholder="O que mudou?"></textarea><div class="actions"><button class="primary">Salvar evolução</button></div></form>`;}
 function hobbies(){
  return back()+heading('Hobbies')+`<p class="intro">Explore interesses no seu ritmo. Crie fichas e descubra o que você gosta de fazer.</p><button class="primary wide" data-open="new-hobby">+ Novo hobby</button>`+section('Minha coleção',String(data.hobbies.length))+`<div class="grid hobby-grid">${data.hobbies.map(h=>`<button class="hobby-card" data-open="hobby" data-id="${escapeHTML(h.id)}">${safeImage(h.image)?`<img class="hobby-picture" src="${h.image}" alt="">`:'<span class="hobby-picture" aria-hidden="true">◇</span>'}<span class="info"><strong>${escapeHTML(h.title)}</strong><small>${escapeHTML(h.experience||'Iniciante')} · ${h.activities.filter(a=>a.done).length}/${h.activities.length} atividades</small></span></button>`).join('')}</div>`+(data.hobbies.length?'':'<div class="panel empty">Você ainda não tem hobbies. Crie sua primeira ficha acima.</div>');
 }
@@ -205,16 +296,16 @@ function hobbyForm(h){
 function hobbyDetail(h){
  const item=(a)=>`<div class="item"><input type="checkbox" aria-label="Concluir ${escapeHTML(a.title)}" data-activity="${escapeHTML(a.id)}" data-hobby="${escapeHTML(h.id)}" ${a.done?'checked':''}><div class="desc ${a.done?'done':''}"><strong>${escapeHTML(a.title)}</strong>${a.completedDate?`<small>${escapeHTML(a.completedDate)}</small>`:''}</div><button class="danger" data-remove-activity="${escapeHTML(a.id)}" data-hobby="${escapeHTML(h.id)}" aria-label="Excluir atividade">✕</button></div>`;
  const group=(a,s)=>`<div class="panel">${a.map(item).join('')||'<p class="empty">'+s+'</p>'}</div>`;
- return back()+heading(escapeHTML(h.title))+`<div class="panel">${safeImage(h.image)?`<img class="hobby-hero" src="${h.image}" alt="">`:''}<div class="row between"><strong>${escapeHTML(h.experience)}</strong><small>${escapeHTML(h.assessment)}</small></div><div class="tags">${h.tags.map(k=>`<span class="tag">${STATS.find(x=>x[0]===k)[1]}</span>`).join('')}</div>${h.body?`<h3>Por que me interessei?</h3><p class="hobby-note">${escapeHTML(h.body)}</p>`:''}${h.interests?`<h3 style="margin-top:14px">O que quero aprender</h3><p class="hobby-note">${escapeHTML(h.interests)}</p>`:''}<div class="actions"><button class="secondary" data-open="edit-hobby" data-id="${escapeHTML(h.id)}">Editar ficha</button><button class="danger" data-delete="hobbies" data-id="${escapeHTML(h.id)}">Excluir hobby</button></div></div>`+section('Atividades pendentes')+group(h.activities.filter(a=>!a.done),'Nenhuma atividade pendente.')+`<form class="panel" data-form="activity" data-id="${escapeHTML(h.id)}"><label for="title">Adicionar atividade</label><input id="title" name="title" maxlength="140" required placeholder="O próximo passo..."><div class="actions"><button class="primary">Adicionar</button></div></form>`+section('Concluídos')+group(h.activities.filter(a=>a.done),'Nenhuma atividade concluída.')+`<p class="note">Na primeira conclusão, cada atividade soma 1 ponto a cada atributo associado. Desmarcar e remarcar não dá pontos novamente.</p>`;
+ return back()+heading(escapeHTML(h.title))+`<div class="panel">${safeImage(h.image)?`<img class="hobby-hero" src="${h.image}" alt="">`:''}<div class="row between"><strong>${escapeHTML(h.experience)}</strong><small>${escapeHTML(h.assessment)}</small></div><div class="tags">${h.tags.map(k=>`<span class="tag">${STATS.find(x=>x[0]===k)[1]}</span>`).join('')}</div>${h.body?`<h3>Por que me interessei?</h3><p class="hobby-note">${escapeHTML(h.body)}</p>`:''}${h.interests?`<h3 style="margin-top:14px">O que quero aprender</h3><p class="hobby-note">${escapeHTML(h.interests)}</p>`:''}<div class="actions"><button class="secondary" data-open="edit-hobby" data-id="${escapeHTML(h.id)}">Editar ficha</button><button class="danger" data-delete="hobbies" data-id="${escapeHTML(h.id)}">Excluir hobby</button></div></div>`+practicePanel(h)+section('Atividades pendentes')+group(h.activities.filter(a=>!a.done),'Nenhuma atividade pendente.')+`<form class="panel" data-form="activity" data-id="${escapeHTML(h.id)}"><label for="title">Adicionar atividade</label><input id="title" name="title" maxlength="140" required placeholder="O próximo passo..."><div class="actions"><button class="primary">Adicionar</button></div></form>`+section('Concluídos')+group(h.activities.filter(a=>a.done),'Nenhuma atividade concluída.')+`<p class="note">Novas atividades de exploração rendem 10 XP e 0,1 ponto dividido entre os atributos do hobby. Práticas para os marcos são registradas como tarefas vinculadas. Recompensas antigas continuam no histórico.</p>`;
 }
 function settings(){
- return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.5.1</p>`;
+ return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.6</p>`;
 }
 function appearance(){
  let s=data.settings;return back()+heading('Editar aplicativo')+`<div class="panel"><h3>Tema</h3><div class="theme-option" style="margin-top:12px">${[['gold','Preto e dourado'],['violet','Roxo original']].map(([k,n])=>`<button class="tile" data-theme="${k}" aria-pressed="${s.theme===k}"><span class="theme-sample ${k}"></span><strong>${n}</strong></button>`).join('')}</div></div><form class="panel" data-form="settings"><h3>Preferências</h3><label for="name">Nome (opcional)</label><input id="name" name="name" maxlength="60" value="${escapeHTML(s.name)}" placeholder="Como quer ser chamado?"><label for="accent">Cor de destaque personalizada</label><div class="row"><input id="accent" name="accent" type="color" value="${/^#[0-9a-f]{6}$/i.test(s.accent||'')?s.accent:themes[s.theme]?.accent||themes.gold.accent}"><label class="toggle"><input type="checkbox" name="customAccent" ${s.accent?'checked':''}>Usar cor personalizada</label></div><label class="toggle"><input type="checkbox" name="splash" ${s.splash?'checked':''}>Mostrar abertura ao iniciar</label><div class="actions"><button class="primary">Salvar preferências</button></div></form>`;
 }
 let route={page:'home',id:''};
-const known=new Set(['home','menu','tasks','notes','progress','edit-stats','settings','appearance','new-hobby','hobby','edit-hobby','finance-in','finance-out','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
+const known=new Set(['home','menu','tasks','edit-task','practice-task','notes','progress','edit-stats','settings','appearance','new-hobby','hobby','edit-hobby','finance-in','finance-out','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
 function validRoute(r){return r&&known.has(r.page)?{page:r.page,id:String(r.id||'')}:{page:'home',id:''};}
 function render(){
  const {page,id}=route;
@@ -222,7 +313,7 @@ function render(){
  const a=data.investments.find(x=>x.id===id);
  let output;
  switch(page){
-  case'home':output=home();break;case'menu':output=menu();break;case'tasks':output=listPage('tasks','Tarefas','Nova tarefa');break;
+  case'home':output=home();break;case'menu':output=menu();break;case'tasks':output=taskPage();break;case'edit-task':{const t=data.tasks.find(x=>x.id===id);output=t?back()+heading('Editar tarefa')+taskForm(t):taskPage();break;}case'practice-task':output=h?back()+heading('Registrar prática')+taskForm(null,h):taskPage();break;
   case'notes':output=notes();break;case'finance':output=finance();break;case'finance-in':output=financeList('in');break;case'finance-out':output=financeList('out');break;
   case'accounts':output=accounts();break;case'account-form':output=accountForm(data.accounts.find(x=>x.id===id));break;
   case'transfers':output=transfers();break;case'edit-transfer':output=transfers(data.transfers.find(x=>x.id===id));break;
@@ -275,11 +366,14 @@ document.addEventListener('click',e=>{
    const a=data.investments.find(x=>x.id===m.assetId);
    if(a&&UNIT_TYPES.has(a.type)&&movementTotals(data.investmentMoves.filter(x=>x.assetId===a.id&&x.id!==id)).quantity<0){notify('Esta exclusão deixaria a quantidade negativa. Remova as vendas relacionadas primeiro.');return;}
   }
+  if(k==='tasks'){if(confirm('Excluir tarefa? A recompensa da conclusão será retirada.'))rpgChange(()=>{data.tasks=data.tasks.filter(x=>x.id!==id);});return;}
+  if(k==='hobbies'&&data.tasks.some(x=>x.hobbyId===id)){notify('Desvincule as tarefas de prática antes de excluir este hobby.');return;}
+  if(k==='hobbies'){if(confirm('Excluir hobby e suas atividades?')){if(rpgChange(()=>{data.hobbies=data.hobbies.filter(x=>x.id!==id);}))backNav();}return;}
   if(!confirm('Excluir este registro?'))return;
   if(!setList(k,data[k].filter(x=>x.id!==id)))return;
   if(k==='hobbies'||k==='investments')backNav();else render();return;
  }
- if(t.dataset.removeActivity){const h=data.hobbies.find(x=>x.id===t.dataset.hobby);if(h&&confirm('Excluir esta atividade?')){h.activities=h.activities.filter(a=>a.id!==t.dataset.removeActivity);save();render();}return;}
+ if(t.dataset.removeActivity){const h=data.hobbies.find(x=>x.id===t.dataset.hobby);if(h&&confirm('Excluir esta atividade?')){rpgChange(()=>{h.activities=h.activities.filter(a=>a.id!==t.dataset.removeActivity);});}return;}
  if(t.dataset.action==='snapshot-wealth'){
   const d=localDate(),sum=financeSummary(),record={id:uid(),date:d,own:sum.own,cash:sum.cash,invested:sum.invested,third:sum.third};
   if(data.wealthHistory.some(x=>x.date===d)&&!confirm('Atualizar o registro patrimonial de hoje?'))return;
@@ -293,9 +387,13 @@ document.addEventListener('click',e=>{
   data=defaultData();loadError=false;save();applyTheme();go('home');render();notify('Dados apagados.');
  }
 });
-document.addEventListener('input',e=>{if(e.target.dataset.range)document.getElementById('val-'+e.target.dataset.range).textContent=e.target.value;});
+document.addEventListener('input',e=>{if(e.target.dataset.range)document.getElementById('val-'+e.target.dataset.range).textContent=statText(e.target.value);});
 document.addEventListener('change',async e=>{
  const t=e.target;
+ if(t.hasAttribute?.('data-task-tag')){
+  const tags=t.closest('form').querySelectorAll('[data-task-tag]:checked');
+  if(tags.length>2){t.checked=false;notify('Escolha no máximo dois atributos.');}return;
+ }
  if(t.hasAttribute?.('data-fin-month')){selectedMonth=t.value;render();return;}
  if(t.hasAttribute?.('data-move-destination')){const section=document.getElementById('move-account');if(section)section.hidden=t.value!=='account';return;}
  if(t.hasAttribute?.('data-investment-move-type')){
@@ -309,13 +407,19 @@ document.addEventListener('change',async e=>{
  }
  if(t.dataset.check&&CHECKABLE.has(t.dataset.check)){
   const x=data[t.dataset.check].find(a=>a.id===t.dataset.id);if(!x)return;
-  if(t.checked&&t.dataset.check==='tasks'&&!x.xpClaimed){const reward=num(x.xpReward||10);data.xp+=reward;data.xpLog.unshift({id:uid(),date:today(),label:x.title,xp:reward});x.xpClaimed=true;}
+  if(t.dataset.check==='tasks'){
+   if(!!x.done===t.checked)return;
+   const before=data.xp;
+   if(rpgChange(()=>{x.done=t.checked;x.completedDate=x.done?today():'';if(x.done&&!x.rpgAward)x.rpgAward=taskReward(x);if(!x.done&&x.rpgAward&&!x.rpgAward.legacy)delete x.rpgAward;})){
+    const delta=data.xp-before;if(delta)notify((delta>0?'+':'')+delta+' XP');
+   }return;
+  }
   x.done=t.checked;x.completedDate=x.done?today():'';save();render();return;
  }
  if(t.dataset.activity){
   const h=data.hobbies.find(x=>x.id===t.dataset.hobby);const a=h?.activities.find(x=>x.id===t.dataset.activity);if(!a)return;
-  if(t.checked&&!a.rewardClaimed){h.tags.forEach(k=>data.currentStats[k]=clamp(num(data.currentStats[k])+1));a.rewardClaimed=true;if(h.tags.length)notify('+1 nos atributos do hobby');}
-  a.done=t.checked;a.completedDate=a.done?today():'';save();render();
+  if(!!a.done===t.checked)return;
+  rpgChange(()=>{a.done=t.checked;a.completedDate=a.done?today():'';if(a.done&&!a.legacyPaid&&!a.rpgAward)a.rpgAward={xp:10,stats:splitPoints(h.tags,10)};if(!a.done)delete a.rpgAward;});
  }
 });
 document.addEventListener('submit',async e=>{
@@ -325,7 +429,21 @@ document.addEventListener('submit',async e=>{
    data.settings={...data.settings,name:String(obj.name||'').trim(),accent:obj.customAccent?String(obj.accent):'',splash:!!obj.splash};save();applyTheme();render();notify('Preferências salvas.');return;
  }
  if(k==='progress'){
-   const stats={...data.currentStats};STATS.forEach(([s])=>stats[s]=clamp(obj[s]));data.currentStats=stats;data.progress.unshift({id:uid(),date:today(),body:obj.body,stats:{...stats}});save();backNav();return;
+   if(STATS.some(([k])=>obj[k]===''||!Number.isFinite(Number(obj[k]))||num(obj[k])<0||num(obj[k])>200)){notify('Informe valores entre 0 e 200.');return;}
+   if(rpgChange(()=>{const current=rewardContributions(data);STATS.forEach(([k])=>data.rpgBase.stats[k]=statRound(clamp(obj[k])-current.stats[k]));recalcRpg(data);data.progress.unshift({id:uid(),date:today(),body:obj.body,stats:{...data.currentStats}});}))backNav();return;
+ }
+ if(k==='task-rpg'){
+   const title=String(obj.title||'').trim(),tags=validTags(fd.getAll('tags')),old=data.tasks.find(x=>x.id===f.dataset.id),value=Number(obj.xpReward);
+   if(!title||tags.length>2||(![10,20,40].includes(value)&&!(old?.xpReward===30&&value===30))){notify('Confira descrição, dificuldade e atributos.');return;}
+   const hobbyId=data.hobbies.some(h=>h.id===obj.hobbyId)?obj.hobbyId:'';
+   const record={...old,id:old?.id||uid(),title:title.slice(0,140),body:String(obj.body||'').slice(0,1000),tags,xpReward:value,hobbyId,date:old?.date||today(),done:!!old?.done};
+   if(record.done){
+    const same=old&&value===num(old.xpReward)&&JSON.stringify(tags)===JSON.stringify(old.tags||[]);
+    record.rpgAward=same&&old.rpgAward?old.rpgAward:taskReward(record);
+   }else if(!old?.rpgAward?.legacy||value!==num(old.xpReward)||JSON.stringify(tags)!==JSON.stringify(old.tags||[])){delete record.rpgAward;}
+   if(rpgChange(()=>{data.tasks=old?data.tasks.map(t=>t.id===old.id?record:t):[record,...data.tasks];})){
+    if(old||route.page==='practice-task')backNav();notify('Tarefa salva.');
+   }return;
  }
  const validNonnegative=v=>v!==''&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=999999999.99&&Math.abs(Number(v)*100-cents(v))<.0001;
  const existsAccount=id=>data.accounts.some(x=>x.id===id);
@@ -387,7 +505,7 @@ document.addEventListener('submit',async e=>{
    const h=data.hobbies.find(x=>x.id===f.dataset.id);const btn=f.querySelector('button[type=submit],button.primary');if(btn)btn.disabled=true;
    try{
     let image=await readPicture(fd.get('image'));if(!image&&!obj.removeImage)image=h?.image||'';
-    const record={id:h?.id||uid(),title,body:String(obj.body||''),interests:String(obj.interests||''),experience:obj.experience,assessment:obj.assessment,tags:fd.getAll('tags').filter(v=>STATS.some(([s])=>s===v)),image,date:h?.date||today(),activities:h?.activities||['Pesquisar os fundamentos e a história','Conhecer os materiais e cuidados de segurança','Assistir a uma demonstração ou tutorial','Experimentar uma atividade inicial compatível com minha experiência'].map(title=>({id:uid(),title,done:false,rewardClaimed:false}))};
+    const record={...h,id:h?.id||uid(),title,body:String(obj.body||''),interests:String(obj.interests||''),experience:obj.experience,assessment:obj.assessment,tags:fd.getAll('tags').filter(v=>STATS.some(([s])=>s===v)),image,date:h?.date||today(),activities:h?.activities||['Pesquisar os fundamentos e a história','Conhecer os materiais e cuidados de segurança','Assistir a uma demonstração ou tutorial','Experimentar uma atividade inicial compatível com minha experiência'].map(title=>({id:uid(),title,done:false,rewardClaimed:false}))};
     const old=data.hobbies;
     data.hobbies=h?data.hobbies.map(x=>x.id===h.id?record:x):[record,...data.hobbies];
     if(!save()){data.hobbies=old;return;}replace('hobby',record.id);notify('Ficha salva.');
@@ -396,7 +514,7 @@ document.addEventListener('submit',async e=>{
  if(k==='activity'){
    const h=data.hobbies.find(x=>x.id===f.dataset.id);if(h){h.activities.push({id:uid(),title,done:false,rewardClaimed:false});save();render();}return;
  }
- if(!LISTS.includes(k)||['hobbies','progress','xpLog','finance','investments','investmentMoves','accounts','transfers','wealthHistory'].includes(k))return;
+ if(!LISTS.includes(k)||['tasks','hobbies','progress','xpLog','finance','investments','investmentMoves','accounts','transfers','wealthHistory'].includes(k))return;
  const record={...obj,id:uid(),title,date:today()};
  if(CHECKABLE.has(k))record.done=false;
  if(k==='tasks'){record.xpReward=[10,20,30].includes(Number(obj.xpReward))?Number(obj.xpReward):10;record.xpClaimed=false;}

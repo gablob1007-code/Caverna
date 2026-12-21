@@ -29,3 +29,9 @@ label:not(.tag):not(.toggle){display:block;color:var(--muted);font-size:12px;fon
 
 /* Contas e patrimônio */
 .fin-balance .fin-summary{border-top:1px solid var(--line);padding-top:13px;margin-top:13px}.fin-edit{font-size:12px;padding:7px 10px}.wealth-entry{padding:12px 0;border-bottom:1px solid var(--line)}.wealth-entry:last-child{border-bottom:0}.wealth-entry .actions{justify-content:flex-end;margin-top:3px}#move-account[hidden]{display:none!important}.history strong{overflow-wrap:anywhere}.history .row{flex-wrap:wrap}.fin-nav .tile{min-width:0}
+
+/* Progressão v0.6 */
+.rank-label{font-size:12px;font-weight:700;letter-spacing:.3px;color:var(--accent)}
+.task-edit{padding:7px 9px;font-size:12px;flex-shrink:0}
+@media(max-width:360px){.task-edit{font-size:11px;padding:6px}}
+.practice-pending{margin-top:16px;border-top:1px solid var(--line);padding-top:10px}
