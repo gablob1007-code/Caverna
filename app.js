@@ -1,6 +1,6 @@
 'use strict';
 const KEY='caverna-v1';
-const VERSION=11; // structured personal areas
+const VERSION=CavernaCore.SCHEMA_VERSION;
 const STATS=[['strength','Força'],['endurance','Resistência'],['agility','Agilidade'],['dexterity','Destreza'],['intellect','Intelecto'],['discipline','Disciplina']];
 const SECTIONS=[
  ['finance','Finanças','R$','Entradas, gastos e investimentos'],
@@ -116,7 +116,7 @@ function taskPage(){
 const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
 const today=()=>new Date().toLocaleDateString('pt-BR');
 const money=(v)=>num(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-function defaultData(){return {...Object.fromEntries(LISTS.map(k=>[k,[]])),xp:0,rpgBase:{xp:0,stats:Object.fromEntries(STATS.map(([k])=>[k,0]))},currentStats:Object.fromEntries(STATS.map(([k])=>[k,0])),settings:{theme:'gold',accent:'',name:'',splash:true},schemaVersion:VERSION};}
+function defaultData(){return {...Object.fromEntries(LISTS.map(k=>[k,[]])),xp:0,rpgBase:{xp:0,stats:Object.fromEntries(STATS.map(([k])=>[k,0]))},currentStats:Object.fromEntries(STATS.map(([k])=>[k,0])),settings:{theme:'gold',accent:'',name:'',splash:true},corePermissions:CavernaCore.normalizePermissions(),schemaVersion:VERSION};}
 function normalizeStats(old={}){
  return {...old,strength:clamp(old.strength),endurance:clamp(old.endurance??old.conditioning),agility:clamp(old.agility??old.speed),dexterity:clamp(old.dexterity),intellect:clamp(old.intellect??old.knowledge),discipline:clamp(old.discipline??old.focus??old.mindset)};
 }
@@ -125,6 +125,7 @@ function normalize(saved={}){
  const d={...defaultData(),...saved};
  for(const k of LISTS){d[k]=Array.isArray(d[k])?d[k].filter(x=>x&&typeof x==='object').map(x=>({...x,id:String(x.id||uid())})):[];}
  d.settings={...defaultData().settings,...(saved.settings||{})};
+ d.corePermissions=CavernaCore.normalizePermissions(saved.corePermissions);
  d.settings.name=typeof d.settings.name==='string'?d.settings.name.slice(0,60):'';
  d.currentStats=normalizeStats(saved.currentStats||{});
  d.progress=d.progress.map(x=>({...x,stats:normalizeStats(x.stats||{})}));
@@ -150,7 +151,11 @@ function normalize(saved={}){
  d.xp=Math.max(0,num(d.xp));initializeRpg(d,saved);d.schemaVersion=VERSION;return d;
 }
 let data, loadError=false;
-try{data=normalize(JSON.parse(localStorage.getItem(KEY)||'{}'));}catch(e){data=defaultData();loadError=true;}
+try{
+ const raw=localStorage.getItem(KEY);
+ data=raw==null?defaultData():normalize(CavernaCore.validateDataset(JSON.parse(raw)));
+}catch(e){data=defaultData();loadError=true;}
+let pendingRestore=null;
 function save(){
  if(loadError){notify('Não foi possível abrir os dados anteriores. Exporte ou restaure um backup antes de salvar.');return false;}
  try{localStorage.setItem(KEY,JSON.stringify(data));return true;}catch(e){notify('Armazenamento cheio ou indisponível. Exporte um backup.');return false;}
@@ -494,7 +499,34 @@ function hobbyDetail(h){
  return back()+heading(escapeHTML(h.title))+`<div class="panel">${safeImage(h.image)?`<img class="hobby-hero" src="${h.image}" alt="">`:''}<div class="row between"><strong>${escapeHTML(h.experience)}</strong><small>${escapeHTML(h.assessment)}</small></div><div class="tags">${h.tags.map(k=>`<span class="tag">${STATS.find(x=>x[0]===k)[1]}</span>`).join('')}</div>${h.body?`<h3>Por que me interessei?</h3><p class="hobby-note">${escapeHTML(h.body)}</p>`:''}${h.interests?`<h3 style="margin-top:14px">O que quero aprender</h3><p class="hobby-note">${escapeHTML(h.interests)}</p>`:''}<div class="actions"><button class="secondary" data-open="edit-hobby" data-id="${escapeHTML(h.id)}">Editar ficha</button><button class="danger" data-delete="hobbies" data-id="${escapeHTML(h.id)}">Excluir hobby</button></div></div>`+practicePanel(h)+suggestionPanel(h)+section('Atividades pendentes')+group(h.activities.filter(a=>!a.done),'Nenhuma atividade pendente.')+`<form class="panel" data-form="activity" data-id="${escapeHTML(h.id)}"><label for="title">Adicionar atividade</label><input id="title" name="title" maxlength="140" required placeholder="O próximo passo..."><div class="actions"><button class="primary">Adicionar</button></div></form>`+section('Concluídos')+group(h.activities.filter(a=>a.done),'Nenhuma atividade concluída.')+`<p class="note">Novas atividades de exploração rendem 10 XP e 0,1 ponto dividido entre os atributos do hobby. Práticas para os marcos são registradas como tarefas vinculadas. Recompensas antigas continuam no histórico.</p>`;
 }
 function settings(){
- return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 0.9</p>`;
+ return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Caverna Core</h3><p class="note">Controle quais informações podem ser preparadas para a futura IA. A conexão ainda não está ativa.</p><button class="secondary wide" data-open="core">Acesso e permissões</button></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente. Os arquivos JSON completos contêm seus dados pessoais e não são criptografados.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 1.0</p>`;
+}
+function corePage(){
+ const p=CavernaCore.normalizePermissions(data.corePermissions),allowed=Object.keys(p).filter(k=>p[k]);
+ return back()+heading('Caverna Core')+
+ `<div class="panel"><div class="row between"><h3>Conexão com a IA</h3><span class="core-status">Não conectada</span></div><p class="note">Seus registros continuam neste aparelho. Nenhum dado será enviado automaticamente. O futuro assistente terá acesso apenas pelo mecanismo de integração que ainda será desenvolvido.</p></div>
+ ${section('Permissões de leitura',allowed.length+' de '+Object.keys(p).length)}
+ <form class="panel" data-form="core-permissions">${Object.entries(CavernaCore.groups).map(([k,g])=>`<label class="core-permission"><input type="checkbox" name="scope" value="${k}" ${p[k]?'checked':''}><span><strong>${g.title}</strong><small>${g.description}</small></span></label>`).join('')}<div class="actions"><button type="submit" class="primary">Salvar permissões</button><button type="button" class="secondary" data-action="core-revoke">Desativar todas</button></div></form>
+ <div class="panel"><h3>Contexto manual</h3><p class="note">Exporte somente as áreas autorizadas em um arquivo JSON de leitura. Não é um backup, não contém imagens e não é enviado pela internet. Compartilhe-o apenas com quem você escolher.</p><button class="secondary wide" data-action="core-context" ${!allowed.length||loadError?'disabled':''}>Exportar contexto autorizado</button></div>
+ <div class="panel"><h3>Autonomia e ações</h3><p class="note">Nesta versão, nenhuma ação da IA está disponível. Ela não pode escrever, excluir, pagar, movimentar dinheiro ou executar comandos. O computador será preparado na próxima etapa.</p></div>
+ <p class="footer-note">Protocolo de leitura ${CavernaCore.PROTOCOL_VERSION} · Dados v${VERSION}</p>`;
+}
+function restorePreview(){
+ if(!pendingRestore)return settings();
+ const r=pendingRestore.info,source=r.schemaVersion===null?'Formato anterior':'Dados v'+r.schemaVersion;
+ const date=r.exportedAt&&Number.isFinite(Date.parse(r.exportedAt))?new Date(r.exportedAt).toLocaleString('pt-BR'):'Data não informada';
+ return back()+heading('Conferir backup')+
+ `<div class="panel"><h3>Arquivo reconhecido</h3><p class="note">${escapeHTML(source)} · ${escapeHTML(date)}</p><div class="stat">${r.total} registros</div><div class="core-restore-counts">${Object.entries(CavernaCore.groups).map(([k,g])=>`<div class="row between"><span>${g.title}</span><strong>${r.counts[k]}</strong></div>`).join('')}</div></div>
+ <div class="panel"><h3>Antes de restaurar</h3><p class="note">Os registros atuais serão substituídos pelos dados deste arquivo, e as permissões de leitura da IA serão desativadas. Guarde um backup dos dados atuais antes de confirmar.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup atual</button><button class="danger" data-action="restore-confirm">Confirmar restauração</button><button class="secondary" data-action="restore-cancel">Cancelar</button></div></div>`;
+}
+function downloadJSON(raw,name){
+ const url=URL.createObjectURL(new Blob([raw],{type:'application/json'})),a=document.createElement('a');
+ a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+function replaceDataSafely(candidate){
+ const previous=data,oldError=loadError;data=candidate;loadError=false;
+ if(!save()){data=previous;loadError=oldError;render();return false;}
+ applyTheme();go('home');render();return true;
 }
 function appearance(){
  let s=data.settings;return back()+heading('Editar aplicativo')+`<div class="panel"><h3>Tema</h3><div class="theme-option" style="margin-top:12px">${[['gold','Preto e dourado'],['violet','Roxo original']].map(([k,n])=>`<button class="tile" data-theme="${k}" aria-pressed="${s.theme===k}"><span class="theme-sample ${k}"></span><strong>${n}</strong></button>`).join('')}</div></div><form class="panel" data-form="settings"><h3>Preferências</h3><label for="name">Nome (opcional)</label><input id="name" name="name" maxlength="60" value="${escapeHTML(s.name)}" placeholder="Como quer ser chamado?"><label for="accent">Cor de destaque personalizada</label><div class="row"><input id="accent" name="accent" type="color" value="${/^#[0-9a-f]{6}$/i.test(s.accent||'')?s.accent:themes[s.theme]?.accent||themes.gold.accent}"><label class="toggle"><input type="checkbox" name="customAccent" ${s.accent?'checked':''}>Usar cor personalizada</label></div><label class="toggle"><input type="checkbox" name="splash" ${s.splash?'checked':''}>Mostrar abertura ao iniciar</label><div class="actions"><button class="primary">Salvar preferências</button></div></form>`;
@@ -638,7 +670,7 @@ function homeRoutine(){
 
 let routineDay=localDate();
 let route={page:'home',id:''};
-const known=new Set(['home','menu','tasks','edit-task','practice-task','scheduled-task','routine','routine-day','calendar','routine-week','routine-plans','new-routine','edit-routine','legacy-habits','new-area','edit-area','notes','progress','edit-stats','settings','appearance','new-hobby','hobby','edit-hobby','finance-in','finance-out','cards','edit-card-payment','card-form','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
+const known=new Set(['home','menu','tasks','edit-task','practice-task','scheduled-task','routine','routine-day','calendar','routine-week','routine-plans','new-routine','edit-routine','legacy-habits','new-area','edit-area','notes','progress','edit-stats','settings','appearance','core','restore-preview','new-hobby','hobby','edit-hobby','finance-in','finance-out','cards','edit-card-payment','card-form','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
 function validRoute(r){return r&&known.has(r.page)?{page:r.page,id:String(r.id||'')}:{page:'home',id:''};}
 function render(){
  const {page,id}=route;
@@ -663,7 +695,7 @@ function render(){
   case'edit-investment-move':{const r=data.investmentMoves.find(x=>x.id===id),asset=data.investments.find(x=>x.id===r?.assetId);output=r&&asset?investmentDetail(asset,r):investments();break;}
   case'investments':output=investments();break;case'new-investment':output=investmentForm();break;case'investment':output=a?investmentDetail(a):investments();break;case'edit-investment':output=a?investmentForm(a):investments();break;case'progress':output=progress();break;case'edit-stats':output=editStats();break;
   case'hobbies':output=hobbies();break;case'new-hobby':output=hobbyForm();break;case'hobby':output=h?hobbyDetail(h):hobbies();break;case'edit-hobby':output=h?hobbyForm(h):hobbies();break;
-  case'settings':output=settings();break;case'appearance':output=appearance();break;
+  case'settings':output=settings();break;case'appearance':output=appearance();break;case'core':output=corePage();break;case'restore-preview':output=restorePreview();break;
   default:{output=Object.hasOwn(AREAS,page)?areaPage(page):home();}
  }
  main.innerHTML=output;
@@ -769,12 +801,38 @@ document.addEventListener('click',e=>{
   if(setList('wealthHistory',[record,...data.wealthHistory.filter(x=>x.date!==d)])){render();notify('Patrimônio registrado.');}return;
  }
  if(t.dataset.action==='export'){
-  let raw=loadError?localStorage.getItem(KEY):JSON.stringify(data,null,2);let url=URL.createObjectURL(new Blob([raw||'{}'],{type:'application/json'}));let a=document.createElement('a');a.href=url;a.download='caverna-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);return;
+  try{
+   if(loadError){downloadJSON(localStorage.getItem(KEY)||'{}','caverna-dados-recuperacao.json');notify('Arquivo original exportado para recuperação.');}
+   else{downloadJSON(JSON.stringify(CavernaCore.backup(data),null,2),'caverna-backup-'+localDate()+'.json');notify('Backup preparado. Confira os downloads.');}
+  }catch(err){notify('Não foi possível exportar: '+err.message);}
+  return;
  }
  if(t.dataset.action==='import'){document.getElementById('import-file').click();return;}
- if(t.dataset.action==='clear'&&confirm('Apagar permanentemente todos os registros deste aparelho? Exporte um backup antes.')){
-  data=defaultData();loadError=false;save();applyTheme();go('home');render();notify('Dados apagados.');
+ if(t.dataset.action==='restore-cancel'){pendingRestore=null;backNav();return;}
+ if(t.dataset.action==='restore-confirm'){
+  if(!pendingRestore||route.page!=='restore-preview')return;
+  if(!confirm('Substituir os seus dados pelos registros deste backup?'))return;
+  const candidate=pendingRestore.candidate;
+  if(replaceDataSafely(candidate)){pendingRestore=null;notify('Backup restaurado. Permissões de leitura desativadas.');}
+  return;
  }
+ if(t.dataset.action==='core-context'){
+  if(loadError)return notify('Restaure seus dados antes de exportar contexto.');
+  const scopes=Object.entries(CavernaCore.normalizePermissions(data.corePermissions)).filter(([k,v])=>v===true).map(([k])=>k);
+  if(!scopes.length)return notify('Autorize pelo menos uma área e salve as permissões.');
+  if(!confirm('Gerar arquivo de contexto contendo: '+scopes.map(k=>CavernaCore.groups[k].title).join(', ')+'? O arquivo não será criptografado.'))return;
+  try{downloadJSON(JSON.stringify(CavernaCore.context(data,scopes),null,2),'caverna-contexto-ia-'+localDate()+'.json');notify('Contexto preparado. Confira os downloads.');}catch(err){notify(err.message);}
+  return;
+ }
+ if(t.dataset.action==='core-revoke'){
+  const old=data.corePermissions;data.corePermissions=CavernaCore.normalizePermissions();
+  if(save())notify('Todas as permissões foram desativadas.');else data.corePermissions=old;
+  render();return;
+ }
+ if(t.dataset.action==='clear'&&confirm('Apagar permanentemente todos os registros deste aparelho? Exporte um backup antes.')){
+  if(replaceDataSafely(defaultData())){pendingRestore=null;notify('Dados apagados.');}
+ }
+
 });
 document.addEventListener('input',e=>{if(e.target.dataset.range)document.getElementById('val-'+e.target.dataset.range).textContent=statText(e.target.value);});
 document.addEventListener('change',async e=>{
@@ -800,7 +858,13 @@ document.addEventListener('change',async e=>{
   return;
  }
  if(t.id==='import-file'&&t.files?.[0]){
-  try{const raw=JSON.parse(await t.files[0].text());if(!raw||!Array.isArray(raw.tasks)||!raw.currentStats)throw Error('O arquivo não parece ser um backup do Caverna.');const candidate=normalize(raw);if(confirm('Substituir os dados atuais por este backup?')){const previous=data,oldError=loadError;data=candidate;loadError=false;if(!save()){data=previous;loadError=oldError;return;}applyTheme();go('home');render();notify('Backup restaurado.');}}catch(err){notify('Não foi possível restaurar: '+err.message);}return;
+  const file=t.files[0];t.value='';pendingRestore=null;
+  try{
+   const raw=JSON.parse(await file.text()),info=CavernaCore.inspectBackup(raw),candidate=normalize(info.data);
+   candidate.corePermissions=CavernaCore.normalizePermissions();
+   pendingRestore={info,candidate};go('restore-preview');render();
+  }catch(err){notify('Não foi possível restaurar: '+err.message);}
+  return;
  }
  if(t.dataset.check&&CHECKABLE.has(t.dataset.check)){
   const x=data[t.dataset.check].find(a=>a.id===t.dataset.id);if(!x)return;
@@ -824,6 +888,12 @@ document.addEventListener('change',async e=>{
 document.addEventListener('submit',async e=>{
  const f=e.target.closest('[data-form]');if(!f)return;e.preventDefault();
  const k=f.dataset.form,fd=new FormData(f),obj=Object.fromEntries(fd.entries());
+ if(k==='core-permissions'){
+  const old=data.corePermissions,selected=new Set(fd.getAll('scope'));
+  data.corePermissions=CavernaCore.normalizePermissions(Object.fromEntries([...selected].map(k=>[k,true])));
+  if(save())notify('Permissões salvas.');else data.corePermissions=old;
+  render();return;
+ }
  if(k==='settings'){
    data.settings={...data.settings,name:String(obj.name||'').trim(),accent:obj.customAccent?String(obj.accent):'',splash:!!obj.splash};save();applyTheme();render();notify('Preferências salvas.');return;
  }

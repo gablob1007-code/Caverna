@@ -94,3 +94,13 @@ label:not(.tag):not(.toggle){display:block;color:var(--muted);font-size:12px;fon
 .area-record-body{margin-top:7px;white-space:pre-wrap}
 .area-form textarea{min-height:100px}
 @media(max-width:360px){.area-record-top{flex-wrap:wrap}.area-record-actions{margin-left:auto}.area-summary strong{font-size:19px}}
+
+.core-status{border:1px solid var(--line);background:var(--accent-bg);color:var(--accent);padding:4px 8px;border-radius:7px;font-size:11px;white-space:nowrap}
+.core-permission{display:flex!important;align-items:flex-start;gap:11px;padding:12px 0;margin:0!important;cursor:pointer}
+.core-permission+.core-permission{border-top:1px solid var(--line)}
+.core-permission input{flex-shrink:0;margin-top:3px}
+.core-permission span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.core-permission strong{font-weight:600;color:var(--text);font-size:14px}
+.core-permission small{font-weight:400}
+.core-restore-counts{border-top:1px solid var(--line);margin-top:12px;padding-top:8px}
+.core-restore-counts .row{padding:5px 0;font-size:13px}
