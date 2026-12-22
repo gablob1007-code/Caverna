@@ -116,7 +116,15 @@ function taskPage(){
 const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
 const today=()=>new Date().toLocaleDateString('pt-BR');
 const money=(v)=>num(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-function defaultData(){return {...Object.fromEntries(LISTS.map(k=>[k,[]])),xp:0,rpgBase:{xp:0,stats:Object.fromEntries(STATS.map(([k])=>[k,0]))},currentStats:Object.fromEntries(STATS.map(([k])=>[k,0])),settings:{theme:'gold',accent:'',name:'',splash:true},corePermissions:CavernaCore.normalizePermissions(),schemaVersion:VERSION};}
+function atlasAddress(value){
+ const m=typeof value==='string'?value.trim().match(/^https:\/\/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):53713\/?$/):null;
+ if(!m)return '';
+ const nums=m.slice(1).map(Number);
+ if(nums.some((n,i)=>n>255||n<0||String(n)!==m[i+1]))return '';
+ if(!(nums[0]===10||nums[0]===192&&nums[1]===168||nums[0]===172&&nums[1]>=16&&nums[1]<=31))return '';
+ return 'https://'+nums.join('.')+':53713/';
+}
+function defaultData(){return {...Object.fromEntries(LISTS.map(k=>[k,[]])),xp:0,rpgBase:{xp:0,stats:Object.fromEntries(STATS.map(([k])=>[k,0]))},currentStats:Object.fromEntries(STATS.map(([k])=>[k,0])),settings:{theme:'gold',accent:'',name:'',splash:true,atlasUrl:''},corePermissions:CavernaCore.normalizePermissions(),schemaVersion:VERSION};}
 function normalizeStats(old={}){
  return {...old,strength:clamp(old.strength),endurance:clamp(old.endurance??old.conditioning),agility:clamp(old.agility??old.speed),dexterity:clamp(old.dexterity),intellect:clamp(old.intellect??old.knowledge),discipline:clamp(old.discipline??old.focus??old.mindset)};
 }
@@ -126,7 +134,7 @@ function normalize(saved={}){
  for(const k of LISTS){d[k]=Array.isArray(d[k])?d[k].filter(x=>x&&typeof x==='object').map(x=>({...x,id:String(x.id||uid())})):[];}
  d.settings={...defaultData().settings,...(saved.settings||{})};
  d.corePermissions=CavernaCore.normalizePermissions(saved.corePermissions);
- d.settings.name=typeof d.settings.name==='string'?d.settings.name.slice(0,60):'';
+ d.settings.name=typeof d.settings.name==='string'?d.settings.name.slice(0,60):'';d.settings.atlasUrl=atlasAddress(d.settings.atlasUrl);
  d.currentStats=normalizeStats(saved.currentStats||{});
  d.progress=d.progress.map(x=>({...x,stats:normalizeStats(x.stats||{})}));
  d.hobbies=d.hobbies.map(h=>({...h,tags:Array.isArray(h.tags)?h.tags.filter(k=>STATS.some(([s])=>s===k)):[],activities:Array.isArray(h.activities)?h.activities.filter(a=>a&&typeof a==='object').map(a=>({...a,id:String(a.id||uid())})):[]}));
@@ -499,16 +507,20 @@ function hobbyDetail(h){
  return back()+heading(escapeHTML(h.title))+`<div class="panel">${safeImage(h.image)?`<img class="hobby-hero" src="${h.image}" alt="">`:''}<div class="row between"><strong>${escapeHTML(h.experience)}</strong><small>${escapeHTML(h.assessment)}</small></div><div class="tags">${h.tags.map(k=>`<span class="tag">${STATS.find(x=>x[0]===k)[1]}</span>`).join('')}</div>${h.body?`<h3>Por que me interessei?</h3><p class="hobby-note">${escapeHTML(h.body)}</p>`:''}${h.interests?`<h3 style="margin-top:14px">O que quero aprender</h3><p class="hobby-note">${escapeHTML(h.interests)}</p>`:''}<div class="actions"><button class="secondary" data-open="edit-hobby" data-id="${escapeHTML(h.id)}">Editar ficha</button><button class="danger" data-delete="hobbies" data-id="${escapeHTML(h.id)}">Excluir hobby</button></div></div>`+practicePanel(h)+suggestionPanel(h)+section('Atividades pendentes')+group(h.activities.filter(a=>!a.done),'Nenhuma atividade pendente.')+`<form class="panel" data-form="activity" data-id="${escapeHTML(h.id)}"><label for="title">Adicionar atividade</label><input id="title" name="title" maxlength="140" required placeholder="O próximo passo..."><div class="actions"><button class="primary">Adicionar</button></div></form>`+section('Concluídos')+group(h.activities.filter(a=>a.done),'Nenhuma atividade concluída.')+`<p class="note">Novas atividades de exploração rendem 10 XP e 0,1 ponto dividido entre os atributos do hobby. Práticas para os marcos são registradas como tarefas vinculadas. Recompensas antigas continuam no histórico.</p>`;
 }
 function settings(){
- return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Caverna Core</h3><p class="note">Controle quais informações podem ser preparadas para a futura IA. A conexão ainda não está ativa.</p><button class="secondary wide" data-open="core">Acesso e permissões</button></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente. Os arquivos JSON completos contêm seus dados pessoais e não são criptografados.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 1.0</p>`;
+ return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Caverna Core</h3><p class="note">Controle quais registros podem ser exportados para o Atlas.</p><button class="secondary wide" data-open="core">Acesso e permissões</button></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente. Os arquivos JSON completos contêm seus dados pessoais e não são criptografados.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 1.3 Mobile</p>`;
+}
+function atlasPage(){
+ const addr=atlasAddress(data.settings.atlasUrl);
+ return back()+heading('Atlas')+`<div class="panel"><div class="row between"><div><h3>Assistente do Caverna</h3><p class="note">Processado no seu PC. Conecte ao mesmo Wi-Fi.</p></div><img width="54" height="54" class="atlas-logo" src="caverna-v041-192.png" alt=""></div>${addr?`<a class="atlas-link primary" href="${escapeHTML(addr)}" target="_blank" rel="noopener noreferrer">Abrir Atlas →</a>`:'<p class="note">Salve o endereço privado mostrado no computador para abrir a conversa.</p>'}<p class="note">A primeira conexão exige o certificado do PC e o código de pareamento. Não prossiga se o navegador mostrar certificado inválido.</p></div><form class="panel" data-form="atlas-link"><label for="atlas-url">Endereço mostrado no PC</label><input id="atlas-url" type="url" name="atlasUrl" inputmode="url" placeholder="https://192.168.1.100:53713/" maxlength="64" value="${escapeHTML(addr)}"><p class="note">A conexão é aberta apenas quando você toca em Abrir Atlas. Nenhum dado é transferido por este botão.</p><div class="actions"><button class="primary" type="submit">Salvar endereço</button></div></form><div class="panel"><h3>Contexto dos meus registros</h3><p class="note">Para conversar sobre suas informações, exporte apenas as áreas autorizadas pelo Caverna Core, abra o Atlas e importe o arquivo. A sincronização automática ainda não está disponível.</p><button class="secondary wide" data-open="core">Permissões e exportação →</button></div>`;
 }
 function corePage(){
  const p=CavernaCore.normalizePermissions(data.corePermissions),allowed=Object.keys(p).filter(k=>p[k]);
  return back()+heading('Caverna Core')+
- `<div class="panel"><div class="row between"><h3>Conexão com a IA</h3><span class="core-status">Não conectada</span></div><p class="note">Seus registros continuam neste aparelho. Nenhum dado será enviado automaticamente. O futuro assistente terá acesso apenas pelo mecanismo de integração que ainda será desenvolvido.</p></div>
+ `<div class="panel"><div class="row between"><h3>Conexão com a IA</h3><span class="core-status">Não conectada</span></div><p class="note">Seus registros continuam neste aparelho. Para consultar dados pelo Atlas, exporte um contexto autorizado e importe no chat. Nenhum dado será enviado automaticamente.</p></div>
  ${section('Permissões de leitura',allowed.length+' de '+Object.keys(p).length)}
  <form class="panel" data-form="core-permissions">${Object.entries(CavernaCore.groups).map(([k,g])=>`<label class="core-permission"><input type="checkbox" name="scope" value="${k}" ${p[k]?'checked':''}><span><strong>${g.title}</strong><small>${g.description}</small></span></label>`).join('')}<div class="actions"><button type="submit" class="primary">Salvar permissões</button><button type="button" class="secondary" data-action="core-revoke">Desativar todas</button></div></form>
  <div class="panel"><h3>Contexto manual</h3><p class="note">Exporte somente as áreas autorizadas em um arquivo JSON de leitura. Não é um backup, não contém imagens e não é enviado pela internet. Compartilhe-o apenas com quem você escolher.</p><button class="secondary wide" data-action="core-context" ${!allowed.length||loadError?'disabled':''}>Exportar contexto autorizado</button></div>
- <div class="panel"><h3>Autonomia e ações</h3><p class="note">Nesta versão, nenhuma ação da IA está disponível. Ela não pode escrever, excluir, pagar, movimentar dinheiro ou executar comandos. O computador será preparado na próxima etapa.</p></div>
+ <div class="panel"><h3>Autonomia e ações</h3><p class="note">Nesta versão, nenhuma ação da IA está disponível. Ela não pode escrever, excluir, pagar, movimentar dinheiro ou executar comandos. O Atlas no PC continua em modo de leitura.</p></div>
  <p class="footer-note">Protocolo de leitura ${CavernaCore.PROTOCOL_VERSION} · Dados v${VERSION}</p>`;
 }
 function restorePreview(){
@@ -670,7 +682,7 @@ function homeRoutine(){
 
 let routineDay=localDate();
 let route={page:'home',id:''};
-const known=new Set(['home','menu','tasks','edit-task','practice-task','scheduled-task','routine','routine-day','calendar','routine-week','routine-plans','new-routine','edit-routine','legacy-habits','new-area','edit-area','notes','progress','edit-stats','settings','appearance','core','restore-preview','new-hobby','hobby','edit-hobby','finance-in','finance-out','cards','edit-card-payment','card-form','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
+const known=new Set(['home','menu','tasks','edit-task','practice-task','scheduled-task','routine','routine-day','calendar','routine-week','routine-plans','new-routine','edit-routine','legacy-habits','new-area','edit-area','notes','progress','edit-stats','settings','appearance','atlas','core','restore-preview','new-hobby','hobby','edit-hobby','finance-in','finance-out','cards','edit-card-payment','card-form','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
 function validRoute(r){return r&&known.has(r.page)?{page:r.page,id:String(r.id||'')}:{page:'home',id:''};}
 function render(){
  const {page,id}=route;
@@ -695,7 +707,7 @@ function render(){
   case'edit-investment-move':{const r=data.investmentMoves.find(x=>x.id===id),asset=data.investments.find(x=>x.id===r?.assetId);output=r&&asset?investmentDetail(asset,r):investments();break;}
   case'investments':output=investments();break;case'new-investment':output=investmentForm();break;case'investment':output=a?investmentDetail(a):investments();break;case'edit-investment':output=a?investmentForm(a):investments();break;case'progress':output=progress();break;case'edit-stats':output=editStats();break;
   case'hobbies':output=hobbies();break;case'new-hobby':output=hobbyForm();break;case'hobby':output=h?hobbyDetail(h):hobbies();break;case'edit-hobby':output=h?hobbyForm(h):hobbies();break;
-  case'settings':output=settings();break;case'appearance':output=appearance();break;case'core':output=corePage();break;case'restore-preview':output=restorePreview();break;
+  case'atlas':output=atlasPage();break;case'settings':output=settings();break;case'appearance':output=appearance();break;case'core':output=corePage();break;case'restore-preview':output=restorePreview();break;
   default:{output=Object.hasOwn(AREAS,page)?areaPage(page):home();}
  }
  main.innerHTML=output;
@@ -888,6 +900,12 @@ document.addEventListener('change',async e=>{
 document.addEventListener('submit',async e=>{
  const f=e.target.closest('[data-form]');if(!f)return;e.preventDefault();
  const k=f.dataset.form,fd=new FormData(f),obj=Object.fromEntries(fd.entries());
+ if(k==='atlas-link'){
+  const raw=String(obj.atlasUrl||'').trim(),url=atlasAddress(raw);
+  if(raw&&!url){notify('Use o endereço HTTPS privado do PC com a porta 53713.');return;}
+  const before=data.settings;data.settings={...before,atlasUrl:url};
+  if(!save()){data.settings=before;return;}render();notify(url?'Endereço salvo.':'Endereço removido.');return;
+ }
  if(k==='core-permissions'){
   const old=data.corePermissions,selected=new Set(fd.getAll('scope'));
   data.corePermissions=CavernaCore.normalizePermissions(Object.fromEntries([...selected].map(k=>[k,true])));
