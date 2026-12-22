@@ -106,3 +106,5 @@ label:not(.tag):not(.toggle){display:block;color:var(--muted);font-size:12px;fon
 .core-restore-counts .row{padding:5px 0;font-size:13px}
 
 .atlas-link{display:block;text-align:center;text-decoration:none;margin:14px 0 10px}.atlas-logo{border-radius:12px;border:1px solid var(--line)}
+
+#sync-root [hidden]{display:none!important}.sync-panel #sync-status{overflow-wrap:anywhere;color:var(--accent);font-weight:600}.sync-code{font-size:clamp(20px,5vw,28px);letter-spacing:1.5px;font-weight:700;color:var(--accent);overflow-wrap:anywhere}.sync-diff{padding:12px 0;border-top:1px solid var(--line)}.sync-diff select{width:100%;margin-top:6px}#sync-root .actions{flex-wrap:wrap}#sync-root .actions button{max-width:100%;white-space:normal}

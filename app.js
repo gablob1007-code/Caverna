@@ -158,15 +158,15 @@ function normalize(saved={}){
  });
  d.xp=Math.max(0,num(d.xp));initializeRpg(d,saved);d.schemaVersion=VERSION;return d;
 }
-let data, loadError=false;
+let data, loadError=false, lastStored=null;
 try{
- const raw=localStorage.getItem(KEY);
+ const raw=localStorage.getItem(KEY);lastStored=raw;
  data=raw==null?defaultData():normalize(CavernaCore.validateDataset(JSON.parse(raw)));
 }catch(e){data=defaultData();loadError=true;}
 let pendingRestore=null;
 function save(){
  if(loadError){notify('Não foi possível abrir os dados anteriores. Exporte ou restaure um backup antes de salvar.');return false;}
- try{localStorage.setItem(KEY,JSON.stringify(data));return true;}catch(e){notify('Armazenamento cheio ou indisponível. Exporte um backup.');return false;}
+ try{const raw=JSON.stringify(data);localStorage.setItem(KEY,raw);lastStored=raw;return true;}catch(e){notify('Armazenamento cheio ou indisponível. Exporte um backup.');return false;}
 }
 let timer;
 function notify(msg){document.getElementById('toast').textContent=msg;clearTimeout(timer);timer=setTimeout(()=>document.getElementById('toast').textContent='',3500);}
@@ -507,7 +507,7 @@ function hobbyDetail(h){
  return back()+heading(escapeHTML(h.title))+`<div class="panel">${safeImage(h.image)?`<img class="hobby-hero" src="${h.image}" alt="">`:''}<div class="row between"><strong>${escapeHTML(h.experience)}</strong><small>${escapeHTML(h.assessment)}</small></div><div class="tags">${h.tags.map(k=>`<span class="tag">${STATS.find(x=>x[0]===k)[1]}</span>`).join('')}</div>${h.body?`<h3>Por que me interessei?</h3><p class="hobby-note">${escapeHTML(h.body)}</p>`:''}${h.interests?`<h3 style="margin-top:14px">O que quero aprender</h3><p class="hobby-note">${escapeHTML(h.interests)}</p>`:''}<div class="actions"><button class="secondary" data-open="edit-hobby" data-id="${escapeHTML(h.id)}">Editar ficha</button><button class="danger" data-delete="hobbies" data-id="${escapeHTML(h.id)}">Excluir hobby</button></div></div>`+practicePanel(h)+suggestionPanel(h)+section('Atividades pendentes')+group(h.activities.filter(a=>!a.done),'Nenhuma atividade pendente.')+`<form class="panel" data-form="activity" data-id="${escapeHTML(h.id)}"><label for="title">Adicionar atividade</label><input id="title" name="title" maxlength="140" required placeholder="O próximo passo..."><div class="actions"><button class="primary">Adicionar</button></div></form>`+section('Concluídos')+group(h.activities.filter(a=>a.done),'Nenhuma atividade concluída.')+`<p class="note">Novas atividades de exploração rendem 10 XP e 0,1 ponto dividido entre os atributos do hobby. Práticas para os marcos são registradas como tarefas vinculadas. Recompensas antigas continuam no histórico.</p>`;
 }
 function settings(){
- return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Caverna Core</h3><p class="note">Controle quais registros podem ser exportados para o Atlas.</p><button class="secondary wide" data-open="core">Acesso e permissões</button></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho. Não há conta nem sincronização automática. Guarde backups periodicamente. Os arquivos JSON completos contêm seus dados pessoais e não são criptografados.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 1.3 Mobile</p>`;
+ return back()+heading('Configurações')+`<div class="panel"><h3>Personalização</h3><p class="note">Edite sua aparência e seu perfil.</p><div class="actions"><button class="primary" data-open="appearance">Editar aplicativo</button></div></div><div class="panel"><h3>Caverna Core</h3><p class="note">Controle quais registros podem ser exportados para o Atlas.</p><button class="secondary wide" data-open="core">Acesso e permissões</button></div><div class="panel"><h3>Sincronização</h3><p class="note">Compartilhe os registros entre seus aparelhos pela rede local protegida.</p><button class="secondary wide" data-open="sync">Sincronizar com a central</button></div><div class="panel"><h3>Dados e backup</h3><p class="note">Os registros ficam neste aparelho e podem ser sincronizados manualmente com seu PC. Não há conta nem nuvem. Guarde backups periodicamente. Os arquivos JSON completos contêm seus dados pessoais e não são criptografados.</p><div class="actions"><button class="secondary" data-action="export">Exportar backup (JSON)</button><button class="secondary" data-action="import">Restaurar backup</button></div><input type="file" id="import-file" accept=".json,application/json" hidden><div class="actions"><button class="danger" data-action="clear">Apagar dados</button></div></div><div class="panel"><h3>Instalação</h3><p class="note">No Android, abra o endereço do Caverna no Chrome e use o menu ⋮ para instalar ou adicionar à tela inicial.</p></div><p class="footer-note">Caverna · Versão 1.5 Mobile</p>`;
 }
 function atlasPage(){
  const addr=atlasAddress(data.settings.atlasUrl);
@@ -538,6 +538,7 @@ function downloadJSON(raw,name){
 function replaceDataSafely(candidate){
  const previous=data,oldError=loadError;data=candidate;loadError=false;
  if(!save()){data=previous;loadError=oldError;render();return false;}
+ if(typeof CavernaSync!=='undefined')CavernaSync.resetBase();
  applyTheme();go('home');render();return true;
 }
 function appearance(){
@@ -682,7 +683,7 @@ function homeRoutine(){
 
 let routineDay=localDate();
 let route={page:'home',id:''};
-const known=new Set(['home','menu','tasks','edit-task','practice-task','scheduled-task','routine','routine-day','calendar','routine-week','routine-plans','new-routine','edit-routine','legacy-habits','new-area','edit-area','notes','progress','edit-stats','settings','appearance','atlas','core','restore-preview','new-hobby','hobby','edit-hobby','finance-in','finance-out','cards','edit-card-payment','card-form','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
+const known=new Set(['home','menu','tasks','edit-task','practice-task','scheduled-task','routine','routine-day','calendar','routine-week','routine-plans','new-routine','edit-routine','legacy-habits','new-area','edit-area','notes','progress','edit-stats','settings','sync','appearance','atlas','core','restore-preview','new-hobby','hobby','edit-hobby','finance-in','finance-out','cards','edit-card-payment','card-form','investments','new-investment','investment','edit-investment','accounts','account-form','transfers','edit-transfer','edit-finance','edit-investment-move','finance-month','wealth',...SECTIONS.map(s=>s[0])]);
 function validRoute(r){return r&&known.has(r.page)?{page:r.page,id:String(r.id||'')}:{page:'home',id:''};}
 function render(){
  const {page,id}=route;
@@ -707,11 +708,30 @@ function render(){
   case'edit-investment-move':{const r=data.investmentMoves.find(x=>x.id===id),asset=data.investments.find(x=>x.id===r?.assetId);output=r&&asset?investmentDetail(asset,r):investments();break;}
   case'investments':output=investments();break;case'new-investment':output=investmentForm();break;case'investment':output=a?investmentDetail(a):investments();break;case'edit-investment':output=a?investmentForm(a):investments();break;case'progress':output=progress();break;case'edit-stats':output=editStats();break;
   case'hobbies':output=hobbies();break;case'new-hobby':output=hobbyForm();break;case'hobby':output=h?hobbyDetail(h):hobbies();break;case'edit-hobby':output=h?hobbyForm(h):hobbies();break;
-  case'atlas':output=atlasPage();break;case'settings':output=settings();break;case'appearance':output=appearance();break;case'core':output=corePage();break;case'restore-preview':output=restorePreview();break;
+  case'atlas':output=atlasPage();break;case'sync':output=back()+heading('Sincronização')+'<div id="sync-root"></div>';break;case'settings':output=settings();break;case'appearance':output=appearance();break;case'core':output=corePage();break;case'restore-preview':output=restorePreview();break;
   default:{output=Object.hasOwn(AREAS,page)?areaPage(page):home();}
  }
  main.innerHTML=output;
- document.querySelectorAll('nav button').forEach(b=>{const active=b.dataset.open===page||(page==='appearance'&&b.dataset.open==='settings');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
+ if(page==='sync'&&typeof CavernaSync!=='undefined'){
+  CavernaSync.mount(document.getElementById('sync-root'),{
+   pc:false,address:()=>atlasAddress(data.settings.atlasUrl),
+   capture:()=>{
+    if(loadError)throw Error('Restaure ou recupere os dados antes de sincronizar.');
+    if(localStorage.getItem(KEY)!==lastStored)throw Error('Os registros mudaram em outra janela. Feche e reabra o aplicativo antes de sincronizar.');
+    return {data,raw:lastStored,marker:JSON.stringify(data)};
+   },
+   unchanged:snap=>!loadError&&localStorage.getItem(KEY)===snap.raw&&JSON.stringify(data)===snap.marker,
+   apply:(incoming,snap)=>{
+    if(loadError||localStorage.getItem(KEY)!==snap.raw||JSON.stringify(data)!==snap.marker)throw Error('Os dados locais mudaram. Sincronize novamente.');
+    const candidate=normalize(CavernaCore.validateDataset({...data,...incoming,settings:data.settings,corePermissions:data.corePermissions}));
+    if(CavernaSync.stable(CavernaSync.project(candidate))!==CavernaSync.stable(incoming))throw Error('A cópia da central exige uma transformação de registros. Nenhum dado local foi substituído. Confira o backup de recuperação no PC.');
+    const old=data;data=candidate;
+    if(!save()){data=old;throw Error('Armazenamento local indisponível. Dados anteriores preservados.');}
+   },
+   exportSnapshot:(snapshot,source)=>downloadJSON(JSON.stringify(CavernaCore.backup({...data,...snapshot}),null,2),'caverna-sync-'+source+'-'+localDate()+'.json')
+  });
+ }
+ document.querySelectorAll('nav button').forEach(b=>{const active=b.dataset.open===page||(['appearance','sync','core'].includes(page)&&b.dataset.open==='settings');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
 }
 function go(page,id=''){
  if(page==='routine-day'&&isRoutineDate(id)){routineDay=id;page='routine';id='';}

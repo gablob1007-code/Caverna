@@ -1,7 +1,7 @@
 'use strict';
 // Caverna Core v1: local, versioned data contracts. No networking or model execution.
 const CavernaCore=(()=>{
- const APP_VERSION='1.3', SCHEMA_VERSION=12, PROTOCOL_VERSION=1;
+ const APP_VERSION='1.5', SCHEMA_VERSION=12, PROTOCOL_VERSION=1;
  const groups=Object.freeze({
   routine:Object.freeze({title:'Rotina e tarefas',description:'Hábitos, agenda e tarefas.',lists:Object.freeze(['tasks','routinePlans','habits'])}),
   character:Object.freeze({title:'Evolução pessoal',description:'XP, atributos e histórico de evolução.',lists:Object.freeze(['progress','xpLog'])}),
